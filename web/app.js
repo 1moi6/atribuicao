@@ -856,6 +856,14 @@
       };
     });
 
+    // "Abrir planilha" no mesmo menu: só aparece se config.js tiver sheetUrl.
+    const sheetUrl = (window.APP_CONFIG && window.APP_CONFIG.sheetUrl) || "";
+    if (sheetUrl) {
+      $("#link-planilha").href = sheetUrl;
+      $("#menu-planilha").classList.remove("hidden");
+    }
+    $("#link-planilha").onclick = () => menu.classList.add("hidden");
+
     updateAuthUI();
     initGoogleSignIn();
     refreshChrome();

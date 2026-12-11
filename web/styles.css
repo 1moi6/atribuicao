@@ -276,6 +276,11 @@ td.sem-prof { color: var(--danger); font-weight: 700; }
 .popmenu button { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px;
   padding: 9px 12px; border: none; background: none; color: var(--text); border-radius: 6px; cursor: pointer; }
 .popmenu button:hover { background: var(--surface-2); color: var(--gold); }
+.popmenu a { display: block; font-size: 13px; padding: 9px 12px; color: var(--text);
+  border-radius: 6px; text-decoration: none; }
+.popmenu a:hover { background: var(--surface-2); color: var(--gold); }
+.popmenu a::after { content: " ↗"; color: var(--text-mut); }
+.popmenu hr { border: none; border-top: 1px solid var(--border); margin: 6px 4px; }
 
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 50; background: rgba(10, 20, 33, .5);

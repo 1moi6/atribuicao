@@ -12,7 +12,8 @@ Web App do Apps Script (ver [`../apps-script/README.md`](../apps-script/README.m
 - **Conflitos** — matriz N×N de disciplinas que compartilham horário.
 - **Dashboard** — KPIs (cobertura, sem professor, CH total) e barras de carga por professor (meta configurável).
 - **Distribuição** — tabela filtrável de toda a distribuição.
-- **Exportar** — `.xlsx` (planilha de encargos), `.csv` de trabalho, PDF (imprimir).
+- **Exportar** (menu ⭳) — `.xlsx` (planilha de encargos), `.csv` de trabalho, PDF (imprimir)
+  e **Abrir planilha**, que abre a planilha do Google em outra aba (link em `config.js`).
 - **Acompanhar** — QR code do endereço público do app, para projetar na reunião e os
   professores acompanharem pelo celular. Visível também no modo somente leitura.
 
@@ -80,6 +81,8 @@ qualquer visitante já carrega os dados sem configurar nada; o editor só faz lo
 
 - `endpoint` — URL `/exec` do Web App do Apps Script.
 - `clientId` — Client ID do Google (OAuth), público, usado para o login.
+- `sheetUrl` — link da planilha, aberto por **Abrir planilha** no menu ⭳ (vazio esconde a
+  opção). Compartilhe a planilha como "Qualquer pessoa com o link" (Leitor).
 
 Nenhum dos dois é segredo. Passo a passo (planilha, Client ID, deploy) em
 [`../apps-script/README.md`](../apps-script/README.md).
