@@ -13,6 +13,8 @@ Web App do Apps Script (ver [`../apps-script/README.md`](../apps-script/README.m
 - **Dashboard** — KPIs (cobertura, sem professor, CH total) e barras de carga por professor (meta configurável).
 - **Distribuição** — tabela filtrável de toda a distribuição.
 - **Exportar** — `.xlsx` (planilha de encargos), `.csv` de trabalho, PDF (imprimir).
+- **Acompanhar** — QR code do endereço público do app, para projetar na reunião e os
+  professores acompanharem pelo celular. Visível também no modo somente leitura.
 
 ## Entrada de dados (Google Sheet)
 
@@ -58,6 +60,7 @@ deployment › GitHub Actions** no repositório uma vez.
 | `export.js` | Exportações (xlsx/csv/pdf) |
 | `app.js` | Estado, navegação e views |
 | `vendor/xlsx.full.min.js` | SheetJS (gera o `.xlsx`) |
+| `qr-app.svg` | QR code estático de `https://1moi6.github.io/atribuicao/` (aba Acompanhar). Se o endereço mudar, gere de novo e atualize `APP_URL` em `app.js` |
 
 ## Login e permissões
 

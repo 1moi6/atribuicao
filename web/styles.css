@@ -157,6 +157,28 @@ body {
 @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
 .muted { color: var(--text-mut); font-size: 13px; }
 .hidden { display: none !important; }
+
+/* ---------- Acompanhar (QR code) ---------- */
+.qr-card {
+  max-width: 640px; margin: 0 auto; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+.qr-card h2 { font-size: 20px; margin: 0; }
+.qr-card .muted { margin: 0; font-size: 14px; max-width: 440px; }
+/* Fundo branco fixo, mesmo no tema escuro: leitores de QR precisam de módulos
+   escuros sobre fundo claro. */
+.qr-box { background: #fff; padding: 10px; border-radius: var(--radius); border: 1px solid var(--border); }
+.qr-box img { display: block; width: min(58vh, 78vw, 460px); height: auto; }
+.qr-url {
+  font-size: 20px; font-weight: 700; color: var(--text); word-break: break-all;
+  text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 4px;
+}
+.qr-actions { justify-content: center; }
+.qr-card:fullscreen { max-width: none; justify-content: center; border-radius: 0; border: none; }
+.qr-card:fullscreen h2 { font-size: 32px; }
+.qr-card:fullscreen .muted { font-size: 18px; max-width: 640px; }
+.qr-card:fullscreen .qr-box img { width: min(70vh, 90vw); }
+.qr-card:fullscreen .qr-url { font-size: 28px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .spacer { flex: 1; }
 

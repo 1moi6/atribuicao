@@ -24,7 +24,11 @@
   };
 
   // Abas visíveis no modo somente leitura (as demais são só para editores).
-  const VIEWER_TABS = new Set(["grade", "distribuicao"]);
+  const VIEWER_TABS = new Set(["grade", "distribuicao", "acompanhar"]);
+
+  // Endereço público do app, mostrado na aba Acompanhar. O QR code dessa aba é
+  // a imagem estática qr-app.svg: se este endereço mudar, gere o SVG de novo.
+  const APP_URL = "https://1moi6.github.io/atribuicao/";
 
   // Paleta da grade: tons verdes e azuis alternados para distinguir
   // disciplinas diferentes numa mesma grade de professor.
@@ -213,6 +217,15 @@
   // ---------- Render dispatcher ----------
   function render() {
     const view = $("#view");
+    // O QR code não depende dos dados: mostra mesmo se a planilha não carregou, e
+    // não é redesenhado pela atualização automática (sairia da tela cheia).
+    if (state.tab === "acompanhar") {
+      if (!view.querySelector(".qr-card")) {
+        view.innerHTML = "";
+        renderAcompanhar(view);
+      }
+      return;
+    }
     view.innerHTML = "";
     if (!state.disciplinas.length) return renderEmpty(view);
     // Salvaguarda: fora as abas de leitura, o resto é só para editores.
@@ -223,6 +236,7 @@
       conflitos: renderConflitos,
       dashboard: renderDashboard,
       distribuicao: renderDistribuicao,
+      acompanhar: renderAcompanhar,
     }[state.tab] || renderDistribuicao)(view);
   }
 
@@ -597,6 +611,38 @@
       metaCard.appendChild(row);
     });
     view.appendChild(metaCard);
+  }
+
+  // ---------- View: Acompanhar (QR code para projetar na reunião) ----------
+  function renderAcompanhar(view) {
+    const card = el("div", "card qr-card");
+    card.innerHTML =
+      "<h2>Acompanhe a distribuição pelo celular</h2>" +
+      '<p class="muted">Aponte a câmera para o código. A página se atualiza sozinha ' +
+      "conforme as disciplinas são atribuídas.</p>" +
+      '<div class="qr-box"><img src="qr-app.svg" alt="QR code que abre ' + esc(APP_URL) + '" /></div>' +
+      '<a class="qr-url" href="' + esc(APP_URL) + '">' + esc(APP_URL.replace(/^https:\/\//, "")) + "</a>";
+
+    const acoes = el("div", "row qr-actions");
+    const copiar = el("button", "btn", "Copiar link");
+    copiar.onclick = () => {
+      if (!navigator.clipboard) return toast("Não foi possível copiar. Copie o endereço acima.", "err");
+      navigator.clipboard.writeText(APP_URL).then(
+        () => toast("Link copiado.", "ok"),
+        () => toast("Não foi possível copiar. Copie o endereço acima.", "err")
+      );
+    };
+    const cheia = el("button", "btn btn-primary", "Tela cheia");
+    cheia.onclick = () => {
+      if (document.fullscreenElement) return document.exitFullscreen();
+      const semTelaCheia = () => toast("O navegador não abriu a tela cheia. Tente F11.", "err");
+      if (!card.requestFullscreen) return semTelaCheia();
+      card.requestFullscreen().catch(semTelaCheia);
+    };
+    acoes.appendChild(copiar);
+    acoes.appendChild(cheia);
+    card.appendChild(acoes);
+    view.appendChild(card);
   }
 
   // ---------- View: Distribuição (tabela) ----------
