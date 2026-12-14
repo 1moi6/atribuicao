@@ -33,13 +33,13 @@
     ];
     XLSX.utils.book_append_sheet(wb, wsDis, "Disciplinas");
 
-    const profHeader = ["Ordem", "Docentes"];
+    const profHeader = ["Ordem", "Docentes", "Carga completa"];
     const profRows = professores
       .slice()
       .sort((a, b) => a.Ordem - b.Ordem)
-      .map((p) => [p.Ordem, p.Docentes]);
+      .map((p) => [p.Ordem, p.Docentes, p.CargaCompleta ? "Sim" : ""]);
     const wsProf = XLSX.utils.aoa_to_sheet([profHeader, ...profRows]);
-    wsProf["!cols"] = [{ wch: 6 }, { wch: 34 }];
+    wsProf["!cols"] = [{ wch: 6 }, { wch: 34 }, { wch: 14 }];
     XLSX.utils.book_append_sheet(wb, wsProf, "Professores");
 
     XLSX.writeFile(wb, nomeArquivo || "encargos.xlsx");

@@ -29,7 +29,7 @@ Fluxo de trabalho: feature na branch `web-atribuicao` → PR → merge em `main`
 
 Fonte da verdade é um **Google Sheet** acessado por um **Google Apps Script Web App** (`apps-script/Code.gs`):
 - `GET /exec` → `{disciplinas, professores}` — **leitura pública**.
-- `POST /exec` → whoami e `saveAssignments([{ordem, professor}])` — **escrita exige login Google**, verificado no servidor; o email precisa estar em `ALLOWED_EMAILS` dentro de `Code.gs`. Mudar editores = editar `Code.gs` e **publicar uma nova versão** no Apps Script (mesma URL).
+- `POST /exec` → whoami e `save({assignments: [{ordem, professor}], professores: [{docente, cargaCompleta}]})` — **escrita exige login Google**, verificado no servidor; o email precisa estar em `ALLOWED_EMAILS` dentro de `Code.gs`. Mudar editores = editar `Code.gs` e **publicar uma nova versão** no Apps Script (mesma URL).
 
 `data/*.csv` (`disciplinas_YYYY_S.csv`, `professores_YYYY_S.csv`) servem para semear o Sheet; o web/ **não** lê os CSVs em runtime.
 

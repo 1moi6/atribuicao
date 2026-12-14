@@ -4,7 +4,11 @@
  * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública)
  * doPost → autentica pelo ID token do Google (login) e:
  *          • { idToken }                    → { ok, email, canWrite }  (whoami)
- *          • { idToken, assignments: [...] } → grava se o e-mail for editor
+ *          • { idToken, assignments: [...], professores: [...] }
+ *                                           → grava se o e-mail for editor
+ *            assignments: [{ ordem, professor }] → aba Disciplinas
+ *            professores: [{ docente, cargaCompleta }] → aba Professores,
+ *            coluna "Carga completa" (criada com caixas de seleção se faltar)
  *
  * Só e-mails em ALLOWED_EMAILS podem gravar; os demais ficam em leitura.
  * Configure SPREADSHEET_ID, OAUTH_CLIENT_ID e ALLOWED_EMAILS abaixo.
@@ -21,6 +25,8 @@ var OAUTH_CLIENT_ID = "23226739408-vs77ncdednf9vh3ijjemf9s6vfc1ub1c.apps.googleu
 var ALLOWED_EMAILS = ["moiseis@gmail.com"];
 var SHEET_DISCIPLINAS = "Disciplinas";
 var SHEET_PROFESSORES = "Professores";
+// Coluna da aba Professores que marca quem declarou a carga horária completa.
+var COL_CARGA_COMPLETA = "Carga completa";
 
 function _ss() {
   return SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -119,48 +125,97 @@ function doPost(e) {
     if (!auth.ok) return _json({ ok: false, error: auth.error });
     var canWrite = _isEditor(auth.email);
 
-    // whoami: sem atribuições, só devolve identidade/permissão.
-    if (!body.assignments) {
+    // whoami: sem nada a gravar, só devolve identidade/permissão.
+    if (!body.assignments && !body.professores) {
       return _json({ ok: true, email: auth.email, canWrite: canWrite });
     }
     if (!canWrite) {
       return _json({ ok: false, email: auth.email, canWrite: false, error: "Sem permissão de escrita." });
     }
 
-    var assignments = body.assignments || [];
     var ss = _ss();
-    var sheet = ss.getSheetByName(SHEET_DISCIPLINAS);
-    var values = sheet.getDataRange().getValues();
-    var header = values[0].map(function (h) { return String(h).trim(); });
-
-    // Resolução tolerante (maiúsc./acentos/pontuação); fallback posicional:
-    // Ordem = 1ª coluna, Professor = última coluna (layout canônico).
-    var colOrdem = _findCol(header, ["ordem", "order", "numero", "num", "id"]);
-    if (colOrdem < 0) colOrdem = 0;
-    var colProf = _findCol(header, [
-      "professora", "professor", "professores", "professorresponsavel",
-      "docenteresponsavel", "responsavel", "docente"
-    ]);
-    if (colProf < 0) colProf = header.length - 1;
-
-    // Índice Ordem → número da linha (1-based na planilha).
-    var ordemToRow = {};
-    for (var i = 1; i < values.length; i++) {
-      var o = values[i][colOrdem];
-      if (o !== "" && o !== null) ordemToRow[Number(o)] = i + 1;
-    }
-
-    var updated = 0;
-    for (var k = 0; k < assignments.length; k++) {
-      var a = assignments[k];
-      var row = ordemToRow[Number(a.ordem)];
-      if (row) {
-        sheet.getRange(row, colProf + 1).setValue(a.professor || "");
-        updated++;
-      }
-    }
-    return _json({ ok: true, email: auth.email, canWrite: true, updated: updated });
+    var updated = _saveAssignments(ss, body.assignments || []);
+    var profsUpdated = _saveProfessores(ss, body.professores || []);
+    return _json({
+      ok: true, email: auth.email, canWrite: true,
+      updated: updated, profsUpdated: profsUpdated
+    });
   } catch (err) {
     return _json({ ok: false, error: String(err) });
   }
+}
+
+// Grava o professor de cada disciplina (por Ordem). Retorna quantas gravou.
+function _saveAssignments(ss, assignments) {
+  if (!assignments.length) return 0;
+  var sheet = ss.getSheetByName(SHEET_DISCIPLINAS);
+  var values = sheet.getDataRange().getValues();
+  var header = values[0].map(function (h) { return String(h).trim(); });
+
+  // Resolução tolerante (maiúsc./acentos/pontuação); fallback posicional:
+  // Ordem = 1ª coluna, Professor = última coluna (layout canônico).
+  var colOrdem = _findCol(header, ["ordem", "order", "numero", "num", "id"]);
+  if (colOrdem < 0) colOrdem = 0;
+  var colProf = _findCol(header, [
+    "professora", "professor", "professores", "professorresponsavel",
+    "docenteresponsavel", "responsavel", "docente"
+  ]);
+  if (colProf < 0) colProf = header.length - 1;
+
+  // Índice Ordem → número da linha (1-based na planilha).
+  var ordemToRow = {};
+  for (var i = 1; i < values.length; i++) {
+    var o = values[i][colOrdem];
+    if (o !== "" && o !== null) ordemToRow[Number(o)] = i + 1;
+  }
+
+  var updated = 0;
+  for (var k = 0; k < assignments.length; k++) {
+    var a = assignments[k];
+    var row = ordemToRow[Number(a.ordem)];
+    if (row) {
+      sheet.getRange(row, colProf + 1).setValue(a.professor || "");
+      updated++;
+    }
+  }
+  return updated;
+}
+
+// Grava a "carga completa" de cada docente (por nome) na aba Professores.
+// Se a coluna não existir, cria no fim, com caixas de seleção. Retorna quantas gravou.
+function _saveProfessores(ss, profs) {
+  if (!profs.length) return 0;
+  var sheet = ss.getSheetByName(SHEET_PROFESSORES);
+  var values = sheet.getDataRange().getValues();
+  var header = values[0].map(function (h) { return String(h).trim(); });
+
+  var colNome = _findCol(header, [
+    "docentes", "docente", "professor", "professora", "professores", "nome", "nomes"
+  ]);
+  if (colNome < 0) colNome = header.length > 1 ? 1 : 0;
+
+  var colFlag = _findCol(header, ["cargacompleta", "indisponivel", "completa"]);
+  if (colFlag < 0) {
+    colFlag = header.length;
+    var faltam = colFlag + 1 - sheet.getMaxColumns();
+    if (faltam > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), faltam);
+    sheet.getRange(1, colFlag + 1).setValue(COL_CARGA_COMPLETA);
+    if (values.length > 1) sheet.getRange(2, colFlag + 1, values.length - 1, 1).insertCheckboxes();
+  }
+
+  var nomeToRow = {};
+  for (var i = 1; i < values.length; i++) {
+    var n = String(values[i][colNome]).trim();
+    if (n) nomeToRow[n] = i + 1;
+  }
+
+  var updated = 0;
+  for (var k = 0; k < profs.length; k++) {
+    var row = nomeToRow[String(profs[k].docente || "").trim()];
+    if (row) {
+      sheet.getRange(row, colFlag + 1).setValue(!!profs[k].cargaCompleta);
+      updated++;
+    }
+  }
+  return updated;
 }

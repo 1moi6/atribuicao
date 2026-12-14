@@ -1,7 +1,8 @@
 /*
  * sheets.js — cliente do Apps Script Web App + parsing/serialização CSV.
  * Persistência: GET carrega { disciplinas, professores } (leitura pública);
- * POST grava atribuições autenticado por um ID token do Google (login), que o
+ * POST grava atribuições e a "carga completa" dos professores autenticado por
+ * um ID token do Google (login), que o
  * Apps Script verifica e confere contra a lista de editores. Config (endpoint +
  * client ID do OAuth) guardada em localStorage. Exposto em window.Store.
  */
@@ -12,7 +13,7 @@
   const LS_CLIENTID = "atribuicao.clientId";
 
   const DISC_COLS = ["Ordem", "Curso", "Disciplina", "Horario", "CH", "Professor(a)"];
-  const PROF_COLS = ["Ordem", "Docentes"];
+  const PROF_COLS = ["Ordem", "Docentes", "CargaCompleta"];
 
   function getConfig() {
     // localStorage (override do ⚙) tem prioridade; senão, o embutido (config.js).
@@ -112,7 +113,7 @@
   }
 
   // Specs em ORDEM CANÔNICA (usada no fallback posicional). `label` é exibido
-  // no painel de mapeamento.
+  // no painel de mapeamento. `optional` = só casa por cabeçalho, nunca por posição.
   const SPEC_DISC = [
     { key: "Ordem", label: "Ordem", aliases: ["ordem", "order", "numero", "num", "no", "n", "id", "item", "indice"] },
     { key: "Curso", label: "Curso", aliases: ["curso", "cursos", "course"] },
@@ -124,6 +125,7 @@
   const SPEC_PROF = [
     { key: "Ordem", label: "Ordem", aliases: ["ordem", "order", "numero", "num", "no", "n", "id"] },
     { key: "Docentes", label: "Docente (nome)", aliases: ["docentes", "docente", "professor", "professora", "professores", "nome", "nomes", "professorresponsavel"] },
+    { key: "CargaCompleta", label: "Carga completa", optional: true, aliases: ["cargacompleta", "indisponivel", "completa"] },
   ];
   const SPECS = { disc: SPEC_DISC, prof: SPEC_PROF };
 
@@ -151,7 +153,7 @@
       }
     }
     specs.forEach((spec, idx) => {
-      if (mapping[spec.key] != null) return;
+      if (mapping[spec.key] != null || spec.optional) return;
       if (sourceKeys[idx] != null && !used.has(idx)) {
         mapping[spec.key] = sourceKeys[idx];
         used.add(idx);
@@ -179,6 +181,12 @@
     return Number.isFinite(n) ? n : "";
   }
 
+  // Caixa de seleção do Sheets chega como true/false; aceita também texto.
+  function toBool(v) {
+    if (v === true) return true;
+    return /^(true|verdadeiro|sim|s|x|1|yes)$/i.test(String(v == null ? "" : v).trim());
+  }
+
   function coerce(kind, rows) {
     if (kind === "disc") {
       return rows
@@ -193,7 +201,11 @@
         .filter((d) => d.Ordem !== "" || d.Disciplina);
     }
     return rows
-      .map((p) => ({ Ordem: toNum(p.Ordem), Docentes: String(p.Docentes || "").trim() }))
+      .map((p) => ({
+        Ordem: toNum(p.Ordem),
+        Docentes: String(p.Docentes || "").trim(),
+        CargaCompleta: toBool(p.CargaCompleta),
+      }))
       .filter((p) => p.Docentes);
   }
 
@@ -301,11 +313,16 @@
     return { email: data.email || "", canWrite: !!data.canWrite };
   }
 
-  // Grava uma lista de atribuições [{ordem, professor}] autenticado pelo login.
-  async function saveAssignments(assignments, idToken) {
+  // Grava, autenticado pelo login, as atribuições [{ordem, professor}] e a
+  // carga completa dos professores [{docente, cargaCompleta}].
+  async function save({ assignments, professores }, idToken) {
     if (!idToken) throw new Error("Faça login com o Google para salvar.");
-    const data = await postJson({ idToken, assignments });
+    const data = await postJson({ idToken, assignments, professores });
     if (!data.ok) throw new Error(data.error || "Erro ao salvar.");
+    // Um Code.gs anterior a esta função ignora `professores` sem dar erro.
+    if (professores && professores.length && typeof data.profsUpdated !== "number") {
+      throw new Error("o Apps Script publicado não grava a carga completa: publique a nova versão do Code.gs");
+    }
     return data;
   }
 
@@ -327,6 +344,6 @@
     detectSheets,
     fetchFromSheet,
     whoami,
-    saveAssignments,
+    save,
   };
 })();

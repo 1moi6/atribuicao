@@ -13,7 +13,8 @@
     professores: [],
     selProf: null,
     selDiscOrdem: null,
-    dirty: new Set(),
+    dirty: new Set(), // Ordem das disciplinas com atribuição a gravar
+    dirtyProf: new Set(), // nomes de professores com "carga completa" a gravar
     metaCH: Number(localStorage.getItem(LS_META) || 0),
     tab: "atribuicao",
     readOnly: true,
@@ -61,6 +62,10 @@
     disciplinasDoProf(nome).reduce((s, d) => s + (Number(d.CH) || 0), 0);
   const livres = () => state.disciplinas.filter((d) => !(d["Professor(a)"] || "").trim());
   const discPorOrdem = (ordem) => state.disciplinas.find((d) => d.Ordem === Number(ordem));
+  const profPorNome = (nome) => state.professores.find((p) => p.Docentes === nome);
+  // Professor que declarou a carga horária completa: fica indisponível para novas atribuições.
+  const cargaCompleta = (nome) => !!(profPorNome(nome) || {}).CargaCompleta;
+  const pendentes = () => state.dirty.size + state.dirtyProf.size;
 
   // ---------- Atribuição ----------
   function atribuir(ordem, professor) {
@@ -82,10 +87,24 @@
     scheduleSave();
   }
 
+  function setCargaCompleta(nome, completa) {
+    const p = profPorNome(nome);
+    if (!p) return;
+    p.CargaCompleta = !!completa;
+    state.dirtyProf.add(nome);
+    refreshChrome();
+    render();
+    scheduleSave();
+  }
+
   // ---------- Persistência ----------
   let lastSig = "";
-  function sigOf(disc) {
-    return disc.length + "#" + disc.map((d) => d.Ordem + ":" + (d["Professor(a)"] || "")).join("|");
+  function sigOf(data) {
+    const disc = data.disciplinas;
+    return (
+      disc.length + "#" + disc.map((d) => d.Ordem + ":" + (d["Professor(a)"] || "")).join("|") +
+      "#" + data.professores.map((p) => p.Docentes + ":" + (p.CargaCompleta ? 1 : 0)).join("|")
+    );
   }
 
   // carregar(silent): silent=true é a atualização automática (acompanhamento
@@ -94,14 +113,15 @@
     if (!silent) setStatus("…", "");
     try {
       const data = await Store.fetchFromSheet();
-      if (silent && state.dirty.size) return; // não atropela edição em andamento
-      const sig = sigOf(data.disciplinas);
+      if (silent && pendentes()) return; // não atropela edição em andamento
+      const sig = sigOf(data);
       const changed = sig !== lastSig;
       if (silent && !changed) return; // nada novo salvo na planilha
       state.disciplinas = data.disciplinas;
       state.professores = data.professores;
       lastSig = sig;
       state.dirty.clear();
+      state.dirtyProf.clear();
       refreshChrome();
       render();
       if (!silent) toast("Dados carregados do Drive.", "ok");
@@ -122,7 +142,7 @@
     setInterval(() => {
       if (!Store.getConfig().endpoint) return;
       if (document.hidden) return;
-      if (state.dirty.size) return;
+      if (pendentes()) return;
       carregar(true);
     }, REFRESH_MS);
   }
@@ -135,7 +155,7 @@
   let saving = false;
 
   function scheduleSave() {
-    if (!state.isEditor || !state.dirty.size) return;
+    if (!state.isEditor || !pendentes()) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => salvar({ auto: true }), AUTOSAVE_MS);
   }
@@ -155,33 +175,48 @@
 
   async function salvar(opts) {
     const auto = !!(opts && opts.auto);
-    if (!state.dirty.size) return auto || toast("Nada a salvar.", "");
+    if (!pendentes()) return auto || toast("Nada a salvar.", "");
     if (!state.isEditor) return auto || toast("Faça login com uma conta autorizada para salvar.", "err");
     if (saving) return scheduleSave(); // já há um envio em curso; grava o resto depois
 
     // Snapshot do que será enviado: edições que chegarem durante o request
     // permanecem pendentes e vão no próximo ciclo (não são apagadas por engano).
-    const ordens = Array.from(state.dirty);
-    const assignments = ordens.map((ordem) => ({
+    const assignments = Array.from(state.dirty).map((ordem) => ({
       ordem,
       professor: (discPorOrdem(ordem)["Professor(a)"] || ""),
+    }));
+    const professores = Array.from(state.dirtyProf).map((nome) => ({
+      docente: nome,
+      cargaCompleta: cargaCompleta(nome),
     }));
 
     saving = true;
     clearTimeout(saveTimer);
     setSaveState("saving");
+    let ok = false;
     try {
-      await Store.saveAssignments(assignments, state.idToken);
-      ordens.forEach((o) => state.dirty.delete(o)); // remove só o que foi salvo
+      await Store.save({ assignments, professores }, state.idToken);
+      ok = true;
+      // Remove só o que foi salvo e não mudou de novo durante o envio.
+      assignments.forEach((a) => {
+        const d = discPorOrdem(a.ordem);
+        if (!d || (d["Professor(a)"] || "") === a.professor) state.dirty.delete(a.ordem);
+      });
+      professores.forEach((p) => {
+        if (cargaCompleta(p.docente) === p.cargaCompleta) state.dirtyProf.delete(p.docente);
+      });
       refreshChrome();
       setSaveState("saved");
-      if (!auto) toast("Atribuições salvas no Drive.", "ok");
+      if (!auto) toast("Alterações salvas no Drive.", "ok");
     } catch (e) {
       setSaveState("err");
       toast("Falha ao salvar: " + e.message + " (clique em Salvar para tentar de novo; se o login expirou, entre novamente)", "err");
     } finally {
       saving = false;
-      if (state.dirty.size) scheduleSave(); // edições surgidas durante o envio
+      // Edições surgidas durante o envio. Após uma falha não reagenda: tentar
+      // de novo sozinho repetiria o erro em laço; a próxima edição ou o botão
+      // Salvar disparam outra tentativa.
+      if (ok && pendentes()) scheduleSave();
     }
   }
 
@@ -194,8 +229,8 @@
   function refreshChrome() {
     state.readOnly = !state.isEditor;
     const dc = $("#dirty-count");
-    dc.textContent = state.dirty.size;
-    dc.classList.toggle("hidden", state.dirty.size === 0);
+    dc.textContent = pendentes();
+    dc.classList.toggle("hidden", pendentes() === 0);
     $("#btn-save").classList.toggle("hidden", !state.isEditor);
 
     // No modo leitura, viewers só acompanham Grade e Distribuição.
@@ -215,6 +250,7 @@
   }
 
   // ---------- Render dispatcher ----------
+  let plistScroll = 0; // rolagem da lista de professores, preservada entre renders
   function render() {
     const view = $("#view");
     // O QR code não depende dos dados: mostra mesmo se a planilha não carregou, e
@@ -226,6 +262,8 @@
       }
       return;
     }
+    const listaAntiga = view.querySelector(".plist");
+    if (listaAntiga) plistScroll = listaAntiga.scrollTop;
     view.innerHTML = "";
     if (!state.disciplinas.length) return renderEmpty(view);
     // Salvaguarda: fora as abas de leitura, o resto é só para editores.
@@ -238,6 +276,8 @@
       distribuicao: renderDistribuicao,
       acompanhar: renderAcompanhar,
     }[state.tab] || renderDistribuicao)(view);
+    const lista = view.querySelector(".plist");
+    if (lista) lista.scrollTop = plistScroll;
   }
 
   function renderEmpty(view) {
@@ -260,11 +300,14 @@
     left.appendChild(el("h2", null, "Professores"));
     const ul = el("ul", "plist");
     state.professores.forEach((p) => {
-      const li = el("li", state.selProf === p.Docentes ? "sel" : "");
+      const cls = [state.selProf === p.Docentes ? "sel" : "", p.CargaCompleta ? "completa" : ""];
+      const li = el("li", cls.filter(Boolean).join(" "));
       const n = disciplinasDoProf(p.Docentes).length;
+      if (p.CargaCompleta) li.title = "Carga horária completa: indisponível para novas atribuições";
       li.innerHTML =
         `<span class="nome">${esc(p.Docentes)}</span>` +
-        `<span class="ch">${chDoProf(p.Docentes)}h · ${n}</span>`;
+        `<span class="pinfo">${p.CargaCompleta ? '<span class="tag ok">completa</span>' : ""}` +
+        `<span class="ch">${chDoProf(p.Docentes)}h · ${n}</span></span>`;
       li.onclick = () => {
         state.selProf = p.Docentes;
         state.selDiscOrdem = null;
@@ -288,6 +331,15 @@
       el("h2", null, `${esc(state.selProf)} — ${chDoProf(state.selProf)}h atribuídas`)
     );
 
+    const completa = cargaCompleta(state.selProf);
+    const chk = el("label", "check");
+    chk.innerHTML =
+      `<input type="checkbox" ${completa ? "checked" : ""}> ` +
+      "Carga horária completa (indisponível para novas atribuições)";
+    const nomeSel = state.selProf;
+    chk.querySelector("input").onchange = (e) => setCargaCompleta(nomeSel, e.target.checked);
+    right.appendChild(chk);
+
     // Já atribuídas
     const atrib = disciplinasDoProf(state.selProf);
     right.appendChild(el("label", null, "Disciplinas atribuídas"));
@@ -309,6 +361,19 @@
     // Atribuir nova (destaca sem conflito)
     right.appendChild(el("div", "modal-sep"));
     right.appendChild(el("label", null, "Atribuir disciplina livre"));
+    if (completa) {
+      right.appendChild(
+        el(
+          "p",
+          "muted",
+          "Professor indisponível: declarou a carga horária completa. " +
+            "Desmarque a opção acima para atribuir novas disciplinas."
+        )
+      );
+      wrap.appendChild(right);
+      view.appendChild(wrap);
+      return;
+    }
     const semConf = new Set(
       Logic.disciplinasLivresSemConflito(state.disciplinas, state.selProf).map((d) => d.Ordem)
     );
@@ -353,7 +418,13 @@
     sel.style.maxWidth = "320px";
     sel.innerHTML =
       '<option value="">— selecione —</option>' +
-      state.professores.map((p) => `<option ${p.Docentes === state.selProf ? "selected" : ""}>${esc(p.Docentes)}</option>`).join("");
+      state.professores
+        .map(
+          (p) =>
+            `<option value="${esc(p.Docentes)}" ${p.Docentes === state.selProf ? "selected" : ""}>` +
+            `${esc(p.Docentes)}${p.CargaCompleta ? " (carga completa)" : ""}</option>`
+        )
+        .join("");
     sel.onchange = () => {
       state.selProf = sel.value || null;
       render();
@@ -555,6 +626,7 @@
     const cobertura = total ? Math.round((atribuidas / total) * 100) : 0;
     const chTotal = state.disciplinas.reduce((s, d) => s + (Number(d.CH) || 0), 0);
     const comCarga = state.professores.filter((p) => chDoProf(p.Docentes) > 0).length;
+    const completos = state.professores.filter((p) => p.CargaCompleta).length;
 
     // KPIs
     const kpis = el("div", "kpis");
@@ -568,6 +640,7 @@
     kpis.appendChild(mkKpi(semProf, "Sem professor", semProf ? "warn" : ""));
     kpis.appendChild(mkKpi(cobertura + "%", "Cobertura"));
     kpis.appendChild(mkKpi(comCarga + "/" + state.professores.length, "Professores com carga"));
+    kpis.appendChild(mkKpi(completos + "/" + state.professores.length, "Com carga completa"));
     kpis.appendChild(mkKpi(chTotal + "h", "CH total"));
     view.appendChild(kpis);
 
@@ -587,9 +660,15 @@
     };
     metaRow.appendChild(metaInput);
     metaCard.appendChild(metaRow);
+    metaCard.appendChild(el("p", "muted", "Barra verde = professor declarou a carga horária completa."));
 
     const cargas = state.professores
-      .map((p) => ({ nome: p.Docentes, ch: chDoProf(p.Docentes), n: disciplinasDoProf(p.Docentes).length }))
+      .map((p) => ({
+        nome: p.Docentes,
+        ch: chDoProf(p.Docentes),
+        n: disciplinasDoProf(p.Docentes).length,
+        completa: !!p.CargaCompleta,
+      }))
       .sort((a, b) => b.ch - a.ch);
     const maxCH = Math.max(1, ...cargas.map((c) => c.ch));
     const ref = state.metaCH > 0 ? state.metaCH : maxCH;
@@ -601,7 +680,8 @@
       const fill = el("div", "loadbar-fill");
       const pct = Math.min(100, (c.ch / ref) * 100);
       fill.style.width = pct + "%";
-      if (state.metaCH > 0) {
+      if (c.completa) fill.classList.add("completa");
+      else if (state.metaCH > 0) {
         if (c.ch > state.metaCH) fill.classList.add("over");
         else if (c.ch < state.metaCH * 0.6) fill.classList.add("under");
       }

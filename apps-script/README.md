@@ -12,11 +12,16 @@ token no endpoint oficial do Google), então não dá para burlar pelo navegador
 Crie uma planilha no Google Drive com **duas abas**:
 
 - **`Disciplinas`** — cabeçalho: `Ordem, Curso, Disciplina, Horario, CH, Professor(a)`
-- **`Professores`** — cabeçalho: `Ordem, Docentes`
+- **`Professores`** — cabeçalho: `Ordem, Docentes` (e, opcional, `Carga completa`)
 
 Semeie a partir dos CSVs do projeto (`data/disciplinas_2026_2.csv` e
 `data/professores_2026_2.csv`), via **Arquivo › Importar › Enviar**. A coluna
 `Professor(a)` pode ficar vazia — é ela que o app preenche ao atribuir.
+
+A coluna `Carga completa` (caixas de seleção) marca o professor que declarou a carga
+horária completa: no app ele fica indisponível para novas atribuições. Não precisa
+criá-la: o script a cria no fim da aba `Professores` na primeira vez que alguém marca
+um professor no app.
 
 ## 2. Criar o Client ID do Google (OAuth) — para o login
 
@@ -63,8 +68,10 @@ app fica em somente leitura.
 - `GET  /exec` → `{ ok, disciplinas: [...], professores: [...] }` (público).
 - `POST /exec` (corpo `text/plain` com JSON), autenticado por `idToken` do Google:
   - `{ idToken }` → `{ ok, email, canWrite }` (descobre a permissão — *whoami*).
-  - `{ idToken, assignments: [{ ordem, professor }] }` → grava se `canWrite`; retorna
-    `{ ok, updated }`. Login inválido/expirado ou sem permissão → `{ ok:false, error }`.
+  - `{ idToken, assignments: [{ ordem, professor }], professores: [{ docente, cargaCompleta }] }`
+    → grava se `canWrite` (os dois campos são opcionais); retorna
+    `{ ok, updated, profsUpdated }`. Login inválido/expirado ou sem permissão →
+    `{ ok:false, error }`.
 
 ## Segurança
 
