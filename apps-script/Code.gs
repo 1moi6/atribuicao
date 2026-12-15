@@ -1,20 +1,24 @@
 /**
  * Code.gs — Web App de persistência para o artefato de atribuição.
  *
- * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública)
+ * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública; as
+ *          colunas de e-mail da aba Professores não saem daqui)
  * doPost → autentica pelo ID token do Google (login) ou por uma sessão emitida
  *          por este script, e:
- *          • { idToken } → { ok, email, canWrite, session, sessionExp }  (login)
- *            O ID token do Google vale só 1 h; para editores o login devolve
- *            uma sessão própria, assinada aqui, que vale SESSION_HOURS.
- *          • { session } → { ok, email, canWrite }  (confere a sessão guardada)
+ *          • { idToken } → { ok, email, canWrite, professor, session, sessionExp }
+ *            (login). professor = nome do docente cujo e-mail (coluna "Email"
+ *            da aba Professores) é o do login, ou "". O ID token do Google vale
+ *            só 1 h; para editores e professores o login devolve uma sessão
+ *            própria, assinada aqui, que vale SESSION_HOURS.
+ *          • { session } → { ok, email, canWrite, professor }  (confere a sessão guardada)
  *          • { session | idToken, assignments: [...], professores: [...] }
  *                                           → grava se o e-mail for editor
  *            assignments: [{ ordem, professor }] → aba Disciplinas
  *            professores: [{ docente, cargaCompleta }] → aba Professores,
  *            coluna "Carga completa" (criada com caixas de seleção se faltar)
  *
- * Só e-mails em ALLOWED_EMAILS podem gravar; os demais ficam em leitura.
+ * Só e-mails em ALLOWED_EMAILS podem gravar; os demais ficam em leitura
+ * (professores reconhecidos só veem o próprio painel no app).
  * Falha de login/sessão volta com authError: true (o app pede novo login).
  * Para derrubar todas as sessões: apague a propriedade SESSION_SECRET em
  * Configurações do projeto › Propriedades do script.
@@ -84,12 +88,20 @@ function _findCol(header, aliases) {
   return -1;
 }
 
+// A leitura é pública: não expõe os e-mails dos professores (qualquer coluna
+// cujo cabeçalho comece por "email"/"e-mail").
+function _semEmail(row) {
+  var out = {};
+  for (var k in row) if (_normKey(k).indexOf("email") !== 0) out[k] = row[k];
+  return out;
+}
+
 function doGet() {
   try {
     var ss = _ss();
     var dis = _sheetToObjects(ss.getSheetByName(SHEET_DISCIPLINAS));
     var prof = _sheetToObjects(ss.getSheetByName(SHEET_PROFESSORES));
-    return _json({ ok: true, disciplinas: dis.rows, professores: prof.rows });
+    return _json({ ok: true, disciplinas: dis.rows, professores: prof.rows.map(_semEmail) });
   } catch (err) {
     return _json({ ok: false, error: String(err) });
   }
@@ -183,10 +195,12 @@ function doPost(e) {
     var canWrite = _isEditor(auth.email);
 
     // whoami: sem nada a gravar, só devolve identidade/permissão. Num login
-    // com o Google, o editor recebe a sessão longa.
+    // com o Google, editores e professores reconhecidos recebem a sessão longa
+    // (para professores ela só identifica: gravar exige estar em ALLOWED_EMAILS).
     if (!body.assignments && !body.professores) {
-      var out = { ok: true, email: auth.email, canWrite: canWrite };
-      if (canWrite && !body.session) {
+      var professor = _professorDoEmail(auth.email);
+      var out = { ok: true, email: auth.email, canWrite: canWrite, professor: professor };
+      if ((canWrite || professor) && !body.session) {
         var s = _issueSession(auth.email);
         out.session = s.token;
         out.sessionExp = s.exp;
@@ -245,6 +259,32 @@ function _saveAssignments(ss, assignments) {
   return updated;
 }
 
+// Coluna com o nome do docente na aba Professores (fallback: 2ª coluna).
+function _colNomeProf(header) {
+  var col = _findCol(header, [
+    "docentes", "docente", "professor", "professora", "professores", "nome", "nomes"
+  ]);
+  return col >= 0 ? col : header.length > 1 ? 1 : 0;
+}
+
+// Nome do docente cujo e-mail (coluna "Email" da aba Professores; aceita mais
+// de um por célula, separados por vírgula, ponto e vírgula ou espaço) é o do
+// login. "" se não houver coluna de e-mail ou ninguém casar.
+function _professorDoEmail(email) {
+  email = String(email || "").trim().toLowerCase();
+  if (!email) return "";
+  var values = _ss().getSheetByName(SHEET_PROFESSORES).getDataRange().getValues();
+  var header = values[0].map(function (h) { return String(h).trim(); });
+  var colEmail = _findCol(header, ["email"]);
+  if (colEmail < 0) return "";
+  var colNome = _colNomeProf(header);
+  for (var i = 1; i < values.length; i++) {
+    var lista = String(values[i][colEmail]).toLowerCase().split(/[\s,;]+/);
+    if (lista.indexOf(email) >= 0) return String(values[i][colNome]).trim();
+  }
+  return "";
+}
+
 // Grava a "carga completa" de cada docente (por nome) na aba Professores.
 // Se a coluna não existir, cria no fim, com caixas de seleção. Retorna quantas gravou.
 function _saveProfessores(ss, profs) {
@@ -253,10 +293,7 @@ function _saveProfessores(ss, profs) {
   var values = sheet.getDataRange().getValues();
   var header = values[0].map(function (h) { return String(h).trim(); });
 
-  var colNome = _findCol(header, [
-    "docentes", "docente", "professor", "professora", "professores", "nome", "nomes"
-  ]);
-  if (colNome < 0) colNome = header.length > 1 ? 1 : 0;
+  var colNome = _colNomeProf(header);
 
   var colFlag = _findCol(header, ["cargacompleta", "indisponivel", "completa"]);
   if (colFlag < 0) {

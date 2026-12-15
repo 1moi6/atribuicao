@@ -314,25 +314,27 @@
     return e;
   }
 
-  // Login: troca o ID token do Google (vale 1 h) pela identidade, a permissão
-  // e, para editores, uma sessão mais longa. Retorna
-  // { email, canWrite, session, sessionExp } — session vazia num Code.gs antigo.
+  // Login: troca o ID token do Google (vale 1 h) pela identidade, a permissão,
+  // o professor ligado ao e-mail e, para editores e professores, uma sessão
+  // mais longa. Retorna { email, canWrite, professor, session, sessionExp } —
+  // professor e session vazios num Code.gs antigo.
   async function whoami(idToken) {
     const data = await postJson({ idToken });
     if (!data.ok) throw erroDoServidor(data, "Falha na autenticação.");
     return {
       email: data.email || "",
       canWrite: !!data.canWrite,
+      professor: data.professor || "",
       session: data.session || "",
       sessionExp: Number(data.sessionExp) || 0,
     };
   }
 
-  // Confere uma sessão guardada (ao reabrir o app). Retorna { email, canWrite }.
+  // Confere uma sessão guardada (ao reabrir o app). Retorna { email, canWrite, professor }.
   async function whoamiSession(session) {
     const data = await postJson({ session });
     if (!data.ok) throw erroDoServidor(data, "Falha na autenticação.");
-    return { email: data.email || "", canWrite: !!data.canWrite };
+    return { email: data.email || "", canWrite: !!data.canWrite, professor: data.professor || "" };
   }
 
   // Grava as atribuições [{ordem, professor}] e a carga completa dos

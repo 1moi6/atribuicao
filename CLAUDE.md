@@ -31,11 +31,13 @@ Fonte da verdade é um **Google Sheet** acessado por um **Google Apps Script Web
 - `GET /exec` → `{disciplinas, professores}` — **leitura pública**.
 - `POST /exec` → whoami e `save({assignments: [{ordem, professor}], professores: [{docente, cargaCompleta}]})` — **escrita exige login Google**, verificado no servidor; o email precisa estar em `ALLOWED_EMAILS` dentro de `Code.gs`. Mudar editores = editar `Code.gs` e **publicar uma nova versão** no Apps Script (mesma URL).
 - O ID token do Google vale 1 h: no login, o `Code.gs` o troca por uma **sessão de edição** própria (HMAC com `SESSION_SECRET` das propriedades do script, `SESSION_HOURS` = 12), que o web/ guarda em `localStorage` (`atribuicao.session`) e manda nas gravações. Erros de login/sessão voltam com `authError: true`; o app mantém as pendências e as grava após o novo login.
+- **Professores** entram com o e-mail da coluna `Email` da aba Professores: o whoami devolve `professor` (nome do docente) e o app abre a aba **Meu painel** (só leitura). O `doGet` tira as colunas de e-mail da leitura pública. Editores veem o mesmo painel de qualquer professor ("Painel do professor").
 
 `data/*.csv` (`disciplinas_YYYY_S.csv`, `professores_YYYY_S.csv`) servem para semear o Sheet; o web/ **não** lê os CSVs em runtime.
 
 ## Gotchas
 
+- **`web/privacidade.html`** é a política de privacidade linkada na tela de consentimento OAuth (app "Em produção" no projeto `distribuicao-demat` do Cloud Console): não remova nem mude o caminho.
 - **`web/config.js` é público por design** (endpoint do Apps Script + Client ID OAuth) — não é segredo, não trate como tal.
 - **`POST` usa `Content-Type: text/plain`** de propósito, para evitar preflight de CORS com o Apps Script — não troque por `application/json`.
 - Sem lint e sem testes. Após editar JS em `web/`, valide a sintaxe com `node --check web/*.js`.

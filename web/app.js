@@ -27,10 +27,18 @@
     userEmail: "",
     userName: "",
     isEditor: false,
+    meuProfessor: "", // docente ligado ao e-mail do login (coluna Email da planilha)
+    painelProf: null, // professor escolhido por um editor para ver o painel
+    painelSim: null, // Ordem da disciplina em prévia na grade do painel
+    painelSoSemConflito: false,
   };
 
   // Abas visíveis no modo somente leitura (as demais são só para editores).
   const VIEWER_TABS = new Set(["grade", "distribuicao", "acompanhar"]);
+  // "Meu painel": professor reconhecido pelo e-mail vê o próprio; editores, qualquer um.
+  const abaPermitida = (tab) =>
+    state.isEditor || VIEWER_TABS.has(tab) || (tab === "painel" && !!state.meuProfessor);
+  const abaPadrao = () => (state.meuProfessor && !state.isEditor ? "painel" : "distribuicao");
 
   // Endereço público do app, mostrado na aba Acompanhar. O QR code dessa aba é
   // a imagem estática qr-app.svg: se este endereço mudar, gere o SVG de novo.
@@ -68,6 +76,9 @@
   const livres = () => state.disciplinas.filter((d) => !(d["Professor(a)"] || "").trim());
   const discPorOrdem = (ordem) => state.disciplinas.find((d) => d.Ordem === Number(ordem));
   const profPorNome = (nome) => state.professores.find((p) => p.Docentes === nome);
+  // Disciplinas do professor que chocam de horário com d.
+  const conflitosCom = (prof, d) =>
+    disciplinasDoProf(prof).filter((x) => x.Ordem !== d.Ordem && Logic.conflita(x.Horario, d.Horario));
   // Linha de detalhes de uma disciplina nas listas da Atribuição: curso · horário · CH.
   const metaDisc = (d) =>
     [d.Curso, d.Horario || "sem horário", d.CH !== "" ? d.CH + "h" : ""].filter(Boolean).map(esc).join(" · ");
@@ -267,19 +278,17 @@
     // O link da planilha não é segredo (está no config.js), mas quem só acompanha não precisa dele.
     $("#menu-planilha").classList.toggle("hidden", !(state.isEditor && $("#link-planilha").href));
 
-    // No modo leitura, viewers só acompanham Grade e Distribuição.
-    document.querySelectorAll(".tab").forEach((t) => {
-      const editorOnly = !VIEWER_TABS.has(t.dataset.tab);
-      t.classList.toggle("hidden", editorOnly && !state.isEditor);
-    });
-    if (!state.isEditor && !VIEWER_TABS.has(state.tab)) {
-      state.tab = "distribuicao";
-      setActiveTab(state.tab);
-    }
+    // Quem não é editor vê só as abas de leitura (e o próprio painel, se for professor).
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", !abaPermitida(t.dataset.tab)));
+    $('.tab[data-tab="painel"]').textContent = state.meuProfessor ? "Meu painel" : "Painel do professor";
+    if (!abaPermitida(state.tab)) state.tab = abaPadrao();
+    setActiveTab(state.tab);
 
     if (state.disciplinas.length) {
       if (state.isEditor && !logado()) setStatus("login expirado", "err");
-      else setStatus(state.isEditor ? "editor" : "somente leitura", state.isEditor ? "ok" : "ro");
+      else if (state.isEditor) setStatus("editor", "ok");
+      else if (state.meuProfessor) setStatus("professor", "ok");
+      else setStatus("somente leitura", "ro");
     }
     $("#semestre-label").textContent = "";
   }
@@ -301,14 +310,15 @@
     if (listaAntiga) plistScroll = listaAntiga.scrollTop;
     view.innerHTML = "";
     if (!state.disciplinas.length) return renderEmpty(view);
-    // Salvaguarda: fora as abas de leitura, o resto é só para editores.
-    if (!state.isEditor && !VIEWER_TABS.has(state.tab)) state.tab = "distribuicao";
+    // Salvaguarda: fora as abas de leitura (e o painel do professor), o resto é só para editores.
+    if (!abaPermitida(state.tab)) state.tab = abaPadrao();
     ({
       atribuicao: renderAtribuicao,
       grade: renderGrade,
       conflitos: renderConflitos,
       dashboard: renderDashboard,
       distribuicao: renderDistribuicao,
+      painel: renderPainel,
       acompanhar: renderAcompanhar,
     }[state.tab] || renderDistribuicao)(view);
     const lista = view.querySelector(".plist");
@@ -498,8 +508,6 @@
       const d = discPorOrdem(state.selDiscOrdem);
       if (d && (d["Professor(a)"] || "") !== state.selProf) simulada = d;
     }
-    const { grid, mapa, conflitos } = Logic.buildSchedule(disciplinasDoProf(state.selProf), simulada);
-
     // Resumo do choque da disciplina simulada com a grade atual do professor.
     if (state.selDiscOrdem) {
       const d = discPorOrdem(state.selDiscOrdem);
@@ -508,11 +516,7 @@
       if (d && (d["Professor(a)"] || "") === state.selProf) {
         box.appendChild(el("span", "tag ok", "Já atribuída a este professor — " + esc(d.Disciplina)));
       } else if (d) {
-        const profBlocks = new Set();
-        disciplinasDoProf(state.selProf).forEach((x) =>
-          Logic.blocosOcupados(x.Horario).forEach((b) => profBlocks.add(b))
-        );
-        const choque = [...Logic.blocosOcupados(d.Horario)].some((b) => profBlocks.has(b));
+        const choque = conflitosCom(state.selProf, d).length > 0;
         box.appendChild(
           el(
             "span",
@@ -524,12 +528,22 @@
       card.appendChild(box);
     }
 
+    card.appendChild(montarGrade(state.selProf, simulada));
+    view.appendChild(card);
+  }
+
+  // Grade semanal de um professor, com uma disciplina simulada opcional, e a
+  // lista de conflitos de horário. Usada nas abas Grade e Meu painel.
+  function montarGrade(prof, simulada) {
+    const box = el("div", "grade-bloco");
+    const { grid, mapa, conflitos } = Logic.buildSchedule(disciplinasDoProf(prof), simulada);
+
     // Cor estável por disciplina: cada disciplina da grade recebe um tom
     // (verde/azul alternados) para diferenciá-las visualmente.
     const corPorDisciplina = {};
     {
       const nomesDisc = new Set();
-      disciplinasDoProf(state.selProf).forEach((d) => nomesDisc.add(d.Disciplina || "Desconhecida"));
+      disciplinasDoProf(prof).forEach((d) => nomesDisc.add(d.Disciplina || "Desconhecida"));
       if (simulada) nomesDisc.add(simulada.Disciplina || "Desconhecida");
       Array.from(nomesDisc)
         .sort()
@@ -601,20 +615,167 @@
     }
     t.innerHTML = head + body;
     wrap.appendChild(t);
-    card.appendChild(wrap);
+    box.appendChild(wrap);
 
     if (conflitos.length) {
-      card.appendChild(el("div", "modal-sep"));
-      card.appendChild(el("h2", null, `⚠ ${conflitos.length} conflito(s) de horário`));
+      box.appendChild(el("div", "modal-sep"));
+      box.appendChild(el("h2", null, `⚠ ${conflitos.length} conflito(s) de horário`));
       const tw = el("div", "table-wrap");
       const ct = el("table", "data");
       ct.innerHTML =
         "<tr><th>Dia</th><th>Hora</th><th>Disciplinas</th></tr>" +
         conflitos.map((c) => `<tr><td>${c.dia}</td><td>${c.hora}</td><td class="sem-prof">${esc(c.disciplinas.join(", "))}</td></tr>`).join("");
       tw.appendChild(ct);
-      card.appendChild(tw);
+      box.appendChild(tw);
     }
-    view.appendChild(card);
+    return box;
+  }
+
+  // ---------- View: Meu painel (professor) ----------
+  // Só leitura: a grade do professor, as disciplinas dele e as livres, cada uma
+  // dizendo se choca com o que ele já tem (e com quais), com prévia na grade.
+  function renderPainel(view) {
+    const proprio = state.meuProfessor && !state.isEditor;
+    const prof = proprio ? state.meuProfessor : state.painelProf || state.meuProfessor || "";
+    const wrap = el("div", "painel");
+
+    const topo = el("div", "card");
+    if (!proprio) {
+      // Editor: escolhe de quem ver o painel (é o que o professor vê).
+      const bar = el("div", "row");
+      bar.style.marginBottom = "12px";
+      bar.appendChild(el("label", null, "Ver o painel de:"));
+      const sel = el("select");
+      sel.style.maxWidth = "340px";
+      sel.innerHTML =
+        '<option value="">— selecione —</option>' +
+        state.professores
+          .map((p) => `<option value="${esc(p.Docentes)}" ${p.Docentes === prof ? "selected" : ""}>${esc(p.Docentes)}</option>`)
+          .join("");
+      sel.onchange = () => {
+        state.painelProf = sel.value || null;
+        state.painelSim = null;
+        render();
+      };
+      bar.appendChild(sel);
+      topo.appendChild(bar);
+    }
+    if (!prof) {
+      topo.appendChild(el("p", "muted", "Selecione um professor para ver o painel dele."));
+      wrap.appendChild(topo);
+      view.appendChild(wrap);
+      return;
+    }
+    if (!profPorNome(prof)) {
+      topo.appendChild(
+        el("p", "muted", `“${esc(prof)}” não está na lista de professores deste semestre.`)
+      );
+      wrap.appendChild(topo);
+      view.appendChild(wrap);
+      return;
+    }
+
+    const minhas = disciplinasDoProf(prof).sort((a, b) => a.Ordem - b.Ordem);
+    const completa = cargaCompleta(prof);
+    const livresProf = livres().sort((a, b) => a.Ordem - b.Ordem);
+    const choques = new Map(livresProf.map((d) => [d.Ordem, conflitosCom(prof, d)]));
+    const nSem = livresProf.filter((d) => !choques.get(d.Ordem).length).length;
+
+    topo.appendChild(el("h2", "painel-nome", esc(prof)));
+    const resumo = el("div", "painel-resumo");
+    const item = (val, lbl) => `<div><b>${val}</b><span>${lbl}</span></div>`;
+    resumo.innerHTML =
+      item(chDoProf(prof) + "h", "atribuídas") +
+      item(minhas.length, minhas.length === 1 ? "disciplina" : "disciplinas") +
+      (completa ? "" : item(nSem, "livres sem conflito"));
+    topo.appendChild(resumo);
+    if (completa) topo.appendChild(el("p", "aviso-completa", "✓ Carga horária completa: sem novas atribuições."));
+    wrap.appendChild(topo);
+
+    // Grade, com a prévia de uma disciplina livre
+    const sim = state.painelSim ? discPorOrdem(state.painelSim) : null;
+    const simulada = sim && !(sim["Professor(a)"] || "").trim() ? sim : null;
+    const gradeCard = el("div", "card");
+    gradeCard.id = "painel-grade";
+    gradeCard.appendChild(el("h2", null, "Grade semanal"));
+    if (simulada) {
+      const conf = conflitosCom(prof, simulada);
+      const bar = el("div", "row");
+      bar.style.marginBottom = "12px";
+      bar.appendChild(
+        el(
+          "span",
+          "tag " + (conf.length ? "conf" : "ok"),
+          (conf.length ? "⚠ Prévia com choque" : "✓ Prévia sem choque") + " — " + esc(simulada.Disciplina)
+        )
+      );
+      const tirar = el("button", "btn", "Tirar prévia");
+      tirar.onclick = () => {
+        state.painelSim = null;
+        render();
+      };
+      bar.appendChild(tirar);
+      gradeCard.appendChild(bar);
+    }
+    if (minhas.length || simulada) gradeCard.appendChild(montarGrade(prof, simulada));
+    else gradeCard.appendChild(el("p", "muted", "Nenhuma disciplina atribuída ainda."));
+    wrap.appendChild(gradeCard);
+
+    // Disciplinas atribuídas
+    const atrib = el("div", "card");
+    atrib.appendChild(el("h2", null, "Disciplinas atribuídas"));
+    if (!minhas.length) atrib.appendChild(el("p", "muted", "Nenhuma ainda."));
+    minhas.forEach((d) => {
+      atrib.appendChild(
+        el(
+          "div",
+          "disc-item",
+          `<div><b>${d.Ordem} · ${esc(d.Disciplina)}</b><div class="meta">${metaDisc(d)}</div></div>`
+        )
+      );
+    });
+    wrap.appendChild(atrib);
+
+    // Disciplinas livres, com conflito ou não
+    if (!completa) {
+      const liv = el("div", "card");
+      liv.appendChild(el("h2", null, "Disciplinas livres"));
+      const filtro = el("label", "check");
+      filtro.innerHTML =
+        `<input type="checkbox" ${state.painelSoSemConflito ? "checked" : ""}> ` +
+        `Só as sem conflito (${nSem} de ${livresProf.length})`;
+      filtro.querySelector("input").onchange = (e) => {
+        state.painelSoSemConflito = e.target.checked;
+        render();
+      };
+      liv.appendChild(filtro);
+      const lista = livresProf.filter((d) => !state.painelSoSemConflito || !choques.get(d.Ordem).length);
+      if (!lista.length) liv.appendChild(el("p", "muted", "Nenhuma disciplina livre aqui."));
+      lista.forEach((d) => {
+        const conf = choques.get(d.Ordem);
+        const it = el("div", "disc-item" + (conf.length ? "" : " livre-ok"));
+        it.innerHTML =
+          `<div><b>${d.Ordem} · ${esc(d.Disciplina)}</b><div class="meta">${metaDisc(d)}</div>` +
+          (conf.length
+            ? `<div class="meta conf-com">choca com ${conf.map((x) => esc(x.Disciplina)).join(", ")}</div>`
+            : "") +
+          `</div>`;
+        const acoes = el("div", "row");
+        acoes.appendChild(el("span", "tag " + (conf.length ? "conf" : "ok"), conf.length ? "conflita" : "sem conflito"));
+        const ver = el("button", "btn", state.painelSim === d.Ordem ? "Na grade ✓" : "Ver na grade");
+        ver.onclick = () => {
+          state.painelSim = d.Ordem;
+          render();
+          const g = $("#painel-grade");
+          if (g) g.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
+        acoes.appendChild(ver);
+        it.appendChild(acoes);
+        liv.appendChild(it);
+      });
+      wrap.appendChild(liv);
+    }
+    view.appendChild(wrap);
   }
 
   // ---------- View: Conflitos (matriz) ----------
@@ -877,7 +1038,14 @@
   function guardarSessao() {
     localStorage.setItem(
       LS_SESSION,
-      JSON.stringify({ session: state.session, exp: state.sessionExp, email: state.userEmail, name: state.userName })
+      JSON.stringify({
+        session: state.session,
+        exp: state.sessionExp,
+        email: state.userEmail,
+        name: state.userName,
+        editor: state.isEditor,
+        professor: state.meuProfessor,
+      })
     );
   }
   function esquecerSessao() {
@@ -886,8 +1054,8 @@
     localStorage.removeItem(LS_SESSION);
   }
 
-  // Ao abrir o app, retoma a sessão guardada se ainda valer (assume editor já,
-  // para não sair da aba Atribuição) e confere com o servidor em seguida.
+  // Ao abrir o app, retoma a sessão guardada se ainda valer (com o papel que
+  // tinha, para já abrir na aba certa) e confere com o servidor em seguida.
   function restaurarSessao() {
     let s = null;
     try {
@@ -898,23 +1066,31 @@
     state.sessionExp = s.exp;
     state.userEmail = s.email || "";
     state.userName = s.name || s.email || "";
-    state.isEditor = true;
+    state.isEditor = s.editor === undefined ? true : !!s.editor; // sessões antigas eram só de editores
+    state.meuProfessor = s.professor || "";
+    if (state.meuProfessor && !state.isEditor) state.tab = "painel";
     validarSessao();
   }
   async function validarSessao() {
+    const antes = state.isEditor + "|" + state.meuProfessor;
     try {
       const who = await Store.whoamiSession(state.session);
-      if (who.canWrite) return;
-      esquecerSessao(); // saiu da lista de editores
-      state.isEditor = false;
-      state.userEmail = state.userName = "";
+      state.isEditor = who.canWrite;
+      state.meuProfessor = who.professor;
+      if (state.isEditor || state.meuProfessor) guardarSessao();
+      else {
+        esquecerSessao(); // saiu da lista de editores e de professores
+        state.userEmail = state.userName = "";
+      }
     } catch (e) {
       if (!e.auth) return; // sem rede: mantém; o servidor confere de novo ao salvar
       esquecerSessao();
       state.isEditor = false;
+      state.meuProfessor = "";
       state.userEmail = state.userName = "";
-      toast("Sua sessão expirou. Clique em Login para editar.", "", 6000);
+      toast("Sua sessão expirou. Clique em Login para entrar de novo.", "", 6000);
     }
+    if (antes === state.isEditor + "|" + state.meuProfessor && logado()) return; // nada mudou
     updateAuthUI();
     refreshChrome();
     render();
@@ -941,11 +1117,14 @@
     state.userEmail = p.email || "";
     state.userName = p.given_name || (p.name ? p.name.split(" ")[0] : "") || state.userEmail;
     state.isEditor = false;
+    state.meuProfessor = "";
+    let erroLogin = null;
     try {
       if (Store.getConfig().endpoint) {
         const who = await Store.whoami(state.idToken);
         state.userEmail = who.email || state.userEmail;
         state.isEditor = who.canWrite;
+        state.meuProfessor = who.professor;
         if (who.session) {
           state.session = who.session;
           state.sessionExp = who.sessionExp;
@@ -953,15 +1132,20 @@
         }
       }
     } catch (e) {
-      toast("Login: " + e.message, "err");
+      erroLogin = e;
+    }
+    if (state.meuProfessor && !state.isEditor) {
+      state.tab = "painel"; // o professor entra direto no próprio painel
+      setActiveTab(state.tab);
     }
     updateAuthUI();
     refreshChrome();
     render();
-    toast(
-      (state.isEditor ? "Editor: " : "Somente leitura: ") + (state.userName || state.userEmail),
-      state.isEditor ? "ok" : ""
-    );
+    const quem = state.userName || state.userEmail;
+    if (erroLogin) toast("Login: " + erroLogin.message, "err");
+    else if (state.isEditor) toast("Editor: " + quem, "ok");
+    else if (state.meuProfessor) toast("Bem-vindo(a), " + quem + "!", "ok");
+    else toast("Somente leitura: " + state.userEmail + " não está na lista de professores.", "", 6000);
     if (state.isEditor && pendentes()) scheduleSave(); // pendências de antes do login vencer
   }
 
@@ -971,6 +1155,8 @@
     state.userEmail = "";
     state.userName = "";
     state.isEditor = false;
+    state.meuProfessor = "";
+    state.painelProf = state.painelSim = null;
     try {
       google.accounts.id.disableAutoSelect();
     } catch (e) {}
@@ -983,7 +1169,8 @@
     const signed = logado();
     $("#gsi-btn").classList.toggle("hidden", signed);
     $("#user-chip").classList.toggle("hidden", !signed);
-    $("#user-email").textContent = (state.userName || state.userEmail) + (state.isEditor ? " · editor" : " · leitura");
+    const papel = state.isEditor ? " · editor" : state.meuProfessor ? " · professor" : " · leitura";
+    $("#user-email").textContent = (state.userName || state.userEmail) + papel;
   }
 
   // ---------- Toast ----------

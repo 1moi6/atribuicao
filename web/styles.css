@@ -86,6 +86,17 @@ body {
 .brand-text h1 { font-size: 17px; margin: 0; color: var(--text); font-weight: 700; }
 .brand-sub { font-size: 12px; color: var(--text-mut); font-weight: 600; letter-spacing: .02em; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Celular: barra do topo compacta (o papel já aparece no chip do usuário). */
+@media (max-width: 600px) {
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .brand { gap: 8px; }
+  .brand-mark { font-size: 20px; padding: 4px 6px; }
+  .brand-text h1 { font-size: 14px; }
+  .brand-sub, #status-conn { display: none; }
+  .topbar-actions { gap: 6px; justify-content: flex-end; }
+  .icon-btn { width: 34px; height: 34px; font-size: 15px; }
+  .view { padding: 12px; }
+}
 
 /* ---------- Botões ---------- */
 .btn {
@@ -230,6 +241,19 @@ label.check input { margin: 0; width: 16px; height: 16px; accent-color: var(--ok
 }
 .tag.ok { color: var(--ok); border-color: var(--ok); }
 .tag.conf { color: var(--danger); border-color: var(--danger); }
+
+/* ---------- Meu painel (professor) ---------- */
+.painel h2.painel-nome { font-size: 18px; margin-bottom: 10px; }
+.painel-resumo { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+.painel-resumo div { display: flex; align-items: baseline; gap: 6px; }
+.painel-resumo b { font-size: 22px; color: var(--accent-text); }
+.painel-resumo span { font-size: 13px; color: var(--text-mut); font-weight: 600; }
+.aviso-completa { margin: 12px 0 0; font-size: 13px; font-weight: 700; color: var(--ok); }
+.painel .disc-item { flex-wrap: wrap; }
+.painel .disc-item > .row { flex-shrink: 0; }
+.painel .conf-com { color: var(--danger); }
+/* Ao clicar em "Ver na grade", a grade aparece logo abaixo da barra do topo. */
+#painel-grade { scroll-margin-top: calc(var(--topbar-h, 64px) + 12px); }
 
 /* ---------- Grade (heatmap) ---------- */
 .grade-wrap { overflow-x: auto; }

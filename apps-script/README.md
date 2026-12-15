@@ -12,7 +12,7 @@ token no endpoint oficial do Google), então não dá para burlar pelo navegador
 Crie uma planilha no Google Drive com **duas abas**:
 
 - **`Disciplinas`** — cabeçalho: `Ordem, Curso, Disciplina, Horario, CH, Professor(a)`
-- **`Professores`** — cabeçalho: `Ordem, Docentes` (e, opcional, `Carga completa`)
+- **`Professores`** — cabeçalho: `Ordem, Docentes` (e, opcionais, `Carga completa` e `Email`)
 
 Semeie a partir dos CSVs do projeto (`data/disciplinas_2026_2.csv` e
 `data/professores_2026_2.csv`), via **Arquivo › Importar › Enviar**. A coluna
@@ -22,6 +22,13 @@ A coluna `Carga completa` (caixas de seleção) marca o professor que declarou a
 horária completa: no app ele fica indisponível para novas atribuições. Não precisa
 criá-la: o script a cria no fim da aba `Professores` na primeira vez que alguém marca
 um professor no app.
+
+A coluna `Email` (opcional) liga cada docente ao e-mail com que ele entra no site. Quem
+entra com um desses e-mails vê a aba **Meu painel**, só de leitura: a grade dele, as
+disciplinas atribuídas e as livres, cada uma dizendo se choca com o horário dele. Aceita
+mais de um e-mail por célula (separe com vírgula), sem diferenciar maiúsculas. Os
+e-mails **não saem na leitura pública** (`GET`); ainda assim, com a coluna preenchida,
+deixe a planilha com acesso **Restrito** no compartilhamento.
 
 ## 2. Criar o Client ID do Google (OAuth) — para o login
 
@@ -68,11 +75,14 @@ app fica em somente leitura.
 - `GET  /exec` → `{ ok, disciplinas: [...], professores: [...] }` (público).
 - `POST /exec` (corpo `text/plain` com JSON), autenticado pelo `idToken` do Google
   ou por uma `session` emitida pelo script:
-  - `{ idToken }` → `{ ok, email, canWrite, session, sessionExp }` (login — *whoami*).
-    O ID token do Google vale só 1 hora; por isso, para editores, o login devolve uma
-    **sessão de edição** assinada pelo script, que vale `SESSION_HOURS` (12 h). O site a
-    guarda no navegador, então recarregar a página não desloga.
-  - `{ session }` → `{ ok, email, canWrite }` (confere a sessão guardada ao reabrir o site).
+  - `{ idToken }` → `{ ok, email, canWrite, professor, session, sessionExp }` (login —
+    *whoami*). `professor` é o docente cujo `Email` é o do login (ou vazio). O ID token do
+    Google vale só 1 hora; por isso, para editores e professores, o login devolve uma
+    **sessão** assinada pelo script, que vale `SESSION_HOURS` (12 h). O site a guarda no
+    navegador, então recarregar a página não desloga. A sessão de um professor só o
+    identifica: gravar continua exigindo estar em `ALLOWED_EMAILS`.
+  - `{ session }` → `{ ok, email, canWrite, professor }` (confere a sessão guardada ao
+    reabrir o site).
   - `{ session | idToken, assignments: [{ ordem, professor }], professores: [{ docente, cargaCompleta }] }`
     → grava se `canWrite` (os dois campos são opcionais); retorna
     `{ ok, updated, profsUpdated }`. Login/sessão inválidos ou vencidos →
