@@ -7,6 +7,9 @@
 
   const LS_THEME = "atribuicao.theme";
   const LS_META = "atribuicao.metaCH";
+  // Sessão de edição emitida pelo Apps Script após o login com o Google (vale
+  // horas, não a 1 h do ID token) e guardada para sobreviver a recarregar a página.
+  const LS_SESSION = "atribuicao.session";
 
   const state = {
     disciplinas: [],
@@ -19,6 +22,8 @@
     tab: "atribuicao",
     readOnly: true,
     idToken: null,
+    session: null,
+    sessionExp: 0,
     userEmail: "",
     userName: "",
     isEditor: false,
@@ -66,6 +71,9 @@
   // Professor que declarou a carga horária completa: fica indisponível para novas atribuições.
   const cargaCompleta = (nome) => !!(profPorNome(nome) || {}).CargaCompleta;
   const pendentes = () => state.dirty.size + state.dirtyProf.size;
+  // Conta as mudanças locais (edições e salvamentos). Uma leitura da planilha
+  // que começou antes de uma delas pode vir sem ela, e é descartada.
+  let geracao = 0;
 
   // ---------- Atribuição ----------
   function atribuir(ordem, professor) {
@@ -73,6 +81,7 @@
     if (!d) return;
     d["Professor(a)"] = professor;
     state.dirty.add(Number(ordem));
+    geracao++;
     refreshChrome();
     render();
     scheduleSave();
@@ -82,6 +91,7 @@
     if (!d) return;
     d["Professor(a)"] = "";
     state.dirty.add(Number(ordem));
+    geracao++;
     refreshChrome();
     render();
     scheduleSave();
@@ -92,6 +102,7 @@
     if (!p) return;
     p.CargaCompleta = !!completa;
     state.dirtyProf.add(nome);
+    geracao++;
     refreshChrome();
     render();
     scheduleSave();
@@ -112,8 +123,10 @@
   async function carregar(silent) {
     if (!silent) setStatus("…", "");
     try {
+      const gen = geracao;
       const data = await Store.fetchFromSheet();
-      if (silent && pendentes()) return; // não atropela edição em andamento
+      // Não atropela edição em andamento, nem usa leitura anterior a uma mudança local.
+      if (silent && (pendentes() || gen !== geracao)) return;
       const sig = sigOf(data);
       const changed = sig !== lastSig;
       if (silent && !changed) return; // nada novo salvo na planilha
@@ -178,6 +191,8 @@
     if (!pendentes()) return auto || toast("Nada a salvar.", "");
     if (!state.isEditor) return auto || toast("Faça login com uma conta autorizada para salvar.", "err");
     if (saving) return scheduleSave(); // já há um envio em curso; grava o resto depois
+    const cred = credencial();
+    if (!cred) return sessaoExpirada();
 
     // Snapshot do que será enviado: edições que chegarem durante o request
     // permanecem pendentes e vão no próximo ciclo (não são apagadas por engano).
@@ -195,8 +210,9 @@
     setSaveState("saving");
     let ok = false;
     try {
-      await Store.save({ assignments, professores }, state.idToken);
+      await Store.save({ assignments, professores }, cred);
       ok = true;
+      geracao++;
       // Remove só o que foi salvo e não mudou de novo durante o envio.
       assignments.forEach((a) => {
         const d = discPorOrdem(a.ordem);
@@ -210,7 +226,8 @@
       if (!auto) toast("Alterações salvas no Drive.", "ok");
     } catch (e) {
       setSaveState("err");
-      toast("Falha ao salvar: " + e.message + " (clique em Salvar para tentar de novo; se o login expirou, entre novamente)", "err");
+      if (e.auth) sessaoExpirada();
+      else toast("Falha ao salvar: " + e.message + " (clique em Salvar para tentar de novo)", "err");
     } finally {
       saving = false;
       // Edições surgidas durante o envio. Após uma falha não reagenda: tentar
@@ -218,6 +235,18 @@
       // Salvar disparam outra tentativa.
       if (ok && pendentes()) scheduleSave();
     }
+  }
+
+  // ↻: grava o que estiver pendente antes de recarregar, para não perder nada.
+  async function recarregar() {
+    if (pendentes()) {
+      await salvar();
+      if (pendentes()) {
+        if (logado()) toast("Há alterações não salvas: não recarreguei para não perdê-las.", "err");
+        return;
+      }
+    }
+    carregar();
   }
 
   // ---------- Chrome (status, badges, semestre) ----------
@@ -232,6 +261,8 @@
     dc.textContent = pendentes();
     dc.classList.toggle("hidden", pendentes() === 0);
     $("#btn-save").classList.toggle("hidden", !state.isEditor);
+    // O link da planilha não é segredo (está no config.js), mas quem só acompanha não precisa dele.
+    $("#menu-planilha").classList.toggle("hidden", !(state.isEditor && $("#link-planilha").href));
 
     // No modo leitura, viewers só acompanham Grade e Distribuição.
     document.querySelectorAll(".tab").forEach((t) => {
@@ -244,7 +275,8 @@
     }
 
     if (state.disciplinas.length) {
-      setStatus(state.isEditor ? "editor" : "somente leitura", state.isEditor ? "ok" : "ro");
+      if (state.isEditor && !logado()) setStatus("login expirado", "err");
+      else setStatus(state.isEditor ? "editor" : "somente leitura", state.isEditor ? "ok" : "ro");
     }
     $("#semestre-label").textContent = "";
   }
@@ -829,6 +861,77 @@
     });
   }
 
+  // ---------- Sessão de edição ----------
+  const logado = () => !!(state.idToken || state.session);
+
+  // Credencial para gravar: a sessão longa ou, num Code.gs antigo, o ID token.
+  function credencial() {
+    if (state.session && state.sessionExp > Date.now()) return { session: state.session };
+    if (state.idToken) return { idToken: state.idToken };
+    return null;
+  }
+
+  function guardarSessao() {
+    localStorage.setItem(
+      LS_SESSION,
+      JSON.stringify({ session: state.session, exp: state.sessionExp, email: state.userEmail, name: state.userName })
+    );
+  }
+  function esquecerSessao() {
+    state.session = null;
+    state.sessionExp = 0;
+    localStorage.removeItem(LS_SESSION);
+  }
+
+  // Ao abrir o app, retoma a sessão guardada se ainda valer (assume editor já,
+  // para não sair da aba Atribuição) e confere com o servidor em seguida.
+  function restaurarSessao() {
+    let s = null;
+    try {
+      s = JSON.parse(localStorage.getItem(LS_SESSION) || "null");
+    } catch (e) {}
+    if (!s || !s.session || !(s.exp > Date.now())) return esquecerSessao();
+    state.session = s.session;
+    state.sessionExp = s.exp;
+    state.userEmail = s.email || "";
+    state.userName = s.name || s.email || "";
+    state.isEditor = true;
+    validarSessao();
+  }
+  async function validarSessao() {
+    try {
+      const who = await Store.whoamiSession(state.session);
+      if (who.canWrite) return;
+      esquecerSessao(); // saiu da lista de editores
+      state.isEditor = false;
+      state.userEmail = state.userName = "";
+    } catch (e) {
+      if (!e.auth) return; // sem rede: mantém; o servidor confere de novo ao salvar
+      esquecerSessao();
+      state.isEditor = false;
+      state.userEmail = state.userName = "";
+      toast("Sua sessão expirou. Clique em Login para editar.", "", 6000);
+    }
+    updateAuthUI();
+    refreshChrome();
+    render();
+  }
+
+  // Login vencido: mantém as alterações pendentes e a tela atual, mostra o
+  // botão de login e grava as pendências assim que a pessoa entrar de novo.
+  function sessaoExpirada() {
+    state.idToken = null;
+    esquecerSessao();
+    updateAuthUI();
+    refreshChrome();
+    toast(
+      "Seu login expirou. Clique em Login para entrar de novo: " +
+        (pendentes() ? "as alterações pendentes serão salvas em seguida." : "nada foi perdido."),
+      "err",
+      9000
+    );
+  }
+
   async function onGoogleCredential(resp) {
     state.idToken = resp.credential;
     const p = decodeJwt(resp.credential);
@@ -840,6 +943,11 @@
         const who = await Store.whoami(state.idToken);
         state.userEmail = who.email || state.userEmail;
         state.isEditor = who.canWrite;
+        if (who.session) {
+          state.session = who.session;
+          state.sessionExp = who.sessionExp;
+          guardarSessao();
+        }
       }
     } catch (e) {
       toast("Login: " + e.message, "err");
@@ -851,10 +959,12 @@
       (state.isEditor ? "Editor: " : "Somente leitura: ") + (state.userName || state.userEmail),
       state.isEditor ? "ok" : ""
     );
+    if (state.isEditor && pendentes()) scheduleSave(); // pendências de antes do login vencer
   }
 
   function logout() {
     state.idToken = null;
+    esquecerSessao();
     state.userEmail = "";
     state.userName = "";
     state.isEditor = false;
@@ -867,7 +977,7 @@
   }
 
   function updateAuthUI() {
-    const signed = !!state.idToken;
+    const signed = logado();
     $("#gsi-btn").classList.toggle("hidden", signed);
     $("#user-chip").classList.toggle("hidden", !signed);
     $("#user-email").textContent = (state.userName || state.userEmail) + (state.isEditor ? " · editor" : " · leitura");
@@ -875,13 +985,13 @@
 
   // ---------- Toast ----------
   let toastTimer = null;
-  function toast(msg, type) {
+  function toast(msg, type, ms) {
     const t = $("#toast");
     t.textContent = msg;
     t.className = "toast" + (type ? " " + type : "");
     t.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.add("hidden"), 3200);
+    toastTimer = setTimeout(() => t.classList.add("hidden"), ms || 3200);
   }
 
   // ---------- Tema ----------
@@ -909,7 +1019,7 @@
       };
     });
 
-    $("#btn-reload").onclick = carregar;
+    $("#btn-reload").onclick = recarregar;
     $("#btn-save").onclick = () => salvar();
     $("#btn-theme").onclick = toggleTheme;
     $("#btn-logout").onclick = logout;
@@ -936,14 +1046,26 @@
       };
     });
 
-    // "Abrir planilha" no mesmo menu: só aparece se config.js tiver sheetUrl.
+    // "Abrir planilha" no mesmo menu: só para editores (refreshChrome), e só se
+    // config.js tiver sheetUrl.
     const sheetUrl = (window.APP_CONFIG && window.APP_CONFIG.sheetUrl) || "";
-    if (sheetUrl) {
-      $("#link-planilha").href = sheetUrl;
-      $("#menu-planilha").classList.remove("hidden");
-    }
+    if (sheetUrl) $("#link-planilha").href = sheetUrl;
     $("#link-planilha").onclick = () => menu.classList.add("hidden");
 
+    // Avisa antes de fechar/recarregar a página com alterações não salvas.
+    window.addEventListener("beforeunload", (e) => {
+      if (!pendentes()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    });
+
+    // Altura da barra do topo, para a lista de professores grudar logo abaixo dela.
+    const topo = $(".topbar");
+    const ajustaTopo = () => document.documentElement.style.setProperty("--topbar-h", topo.offsetHeight + "px");
+    ajustaTopo();
+    if (window.ResizeObserver) new ResizeObserver(ajustaTopo).observe(topo);
+
+    restaurarSessao();
     updateAuthUI();
     initGoogleSignIn();
     refreshChrome();

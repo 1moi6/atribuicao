@@ -1,8 +1,8 @@
 /*
  * sheets.js — cliente do Apps Script Web App + parsing/serialização CSV.
  * Persistência: GET carrega { disciplinas, professores } (leitura pública);
- * POST grava atribuições e a "carga completa" dos professores autenticado por
- * um ID token do Google (login), que o
+ * POST grava atribuições e a "carga completa" dos professores, autenticado
+ * pelo login Google (ID token, trocado por uma sessão de edição mais longa), que o
  * Apps Script verifica e confere contra a lista de editores. Config (endpoint +
  * client ID do OAuth) guardada em localStorage. Exposto em window.Store.
  */
@@ -305,20 +305,46 @@
     return res.json();
   }
 
-  // Descobre a identidade e a permissão de escrita do usuário logado.
-  // Retorna { email, canWrite }.
+  // Erro vindo do Apps Script. `auth` marca login/sessão inválidos ou
+  // expirados: resolve-se entrando de novo (o Code.gs antigo não manda
+  // authError, daí o teste pela mensagem).
+  function erroDoServidor(data, padrao) {
+    const e = new Error(data.error || padrao);
+    e.auth = !!data.authError || /login inválido|expirad|sem login|sessão/i.test(data.error || "");
+    return e;
+  }
+
+  // Login: troca o ID token do Google (vale 1 h) pela identidade, a permissão
+  // e, para editores, uma sessão mais longa. Retorna
+  // { email, canWrite, session, sessionExp } — session vazia num Code.gs antigo.
   async function whoami(idToken) {
     const data = await postJson({ idToken });
-    if (!data.ok) throw new Error(data.error || "Falha na autenticação.");
+    if (!data.ok) throw erroDoServidor(data, "Falha na autenticação.");
+    return {
+      email: data.email || "",
+      canWrite: !!data.canWrite,
+      session: data.session || "",
+      sessionExp: Number(data.sessionExp) || 0,
+    };
+  }
+
+  // Confere uma sessão guardada (ao reabrir o app). Retorna { email, canWrite }.
+  async function whoamiSession(session) {
+    const data = await postJson({ session });
+    if (!data.ok) throw erroDoServidor(data, "Falha na autenticação.");
     return { email: data.email || "", canWrite: !!data.canWrite };
   }
 
-  // Grava, autenticado pelo login, as atribuições [{ordem, professor}] e a
-  // carga completa dos professores [{docente, cargaCompleta}].
-  async function save({ assignments, professores }, idToken) {
-    if (!idToken) throw new Error("Faça login com o Google para salvar.");
-    const data = await postJson({ idToken, assignments, professores });
-    if (!data.ok) throw new Error(data.error || "Erro ao salvar.");
+  // Grava as atribuições [{ordem, professor}] e a carga completa dos
+  // professores [{docente, cargaCompleta}]. `cred` = { session } ou { idToken }.
+  async function save({ assignments, professores }, cred) {
+    if (!cred || !(cred.session || cred.idToken)) {
+      const e = new Error("faça login com o Google para salvar");
+      e.auth = true;
+      throw e;
+    }
+    const data = await postJson(Object.assign({}, cred, { assignments, professores }));
+    if (!data.ok) throw erroDoServidor(data, "Erro ao salvar.");
     // Um Code.gs anterior a esta função ignora `professores` sem dar erro.
     if (professores && professores.length && typeof data.profsUpdated !== "number") {
       throw new Error("o Apps Script publicado não grava a carga completa: publique a nova versão do Code.gs");
@@ -344,6 +370,7 @@
     detectSheets,
     fetchFromSheet,
     whoami,
+    whoamiSession,
     save,
   };
 })();

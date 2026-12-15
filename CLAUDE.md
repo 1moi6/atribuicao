@@ -30,6 +30,7 @@ Fluxo de trabalho: feature na branch `web-atribuicao` → PR → merge em `main`
 Fonte da verdade é um **Google Sheet** acessado por um **Google Apps Script Web App** (`apps-script/Code.gs`):
 - `GET /exec` → `{disciplinas, professores}` — **leitura pública**.
 - `POST /exec` → whoami e `save({assignments: [{ordem, professor}], professores: [{docente, cargaCompleta}]})` — **escrita exige login Google**, verificado no servidor; o email precisa estar em `ALLOWED_EMAILS` dentro de `Code.gs`. Mudar editores = editar `Code.gs` e **publicar uma nova versão** no Apps Script (mesma URL).
+- O ID token do Google vale 1 h: no login, o `Code.gs` o troca por uma **sessão de edição** própria (HMAC com `SESSION_SECRET` das propriedades do script, `SESSION_HOURS` = 12), que o web/ guarda em `localStorage` (`atribuicao.session`) e manda nas gravações. Erros de login/sessão voltam com `authError: true`; o app mantém as pendências e as grava após o novo login.
 
 `data/*.csv` (`disciplinas_YYYY_S.csv`, `professores_YYYY_S.csv`) servem para semear o Sheet; o web/ **não** lê os CSVs em runtime.
 

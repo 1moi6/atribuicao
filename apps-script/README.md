@@ -66,12 +66,18 @@ app fica em somente leitura.
 ## Contrato da API
 
 - `GET  /exec` → `{ ok, disciplinas: [...], professores: [...] }` (público).
-- `POST /exec` (corpo `text/plain` com JSON), autenticado por `idToken` do Google:
-  - `{ idToken }` → `{ ok, email, canWrite }` (descobre a permissão — *whoami*).
-  - `{ idToken, assignments: [{ ordem, professor }], professores: [{ docente, cargaCompleta }] }`
+- `POST /exec` (corpo `text/plain` com JSON), autenticado pelo `idToken` do Google
+  ou por uma `session` emitida pelo script:
+  - `{ idToken }` → `{ ok, email, canWrite, session, sessionExp }` (login — *whoami*).
+    O ID token do Google vale só 1 hora; por isso, para editores, o login devolve uma
+    **sessão de edição** assinada pelo script, que vale `SESSION_HOURS` (12 h). O site a
+    guarda no navegador, então recarregar a página não desloga.
+  - `{ session }` → `{ ok, email, canWrite }` (confere a sessão guardada ao reabrir o site).
+  - `{ session | idToken, assignments: [{ ordem, professor }], professores: [{ docente, cargaCompleta }] }`
     → grava se `canWrite` (os dois campos são opcionais); retorna
-    `{ ok, updated, profsUpdated }`. Login inválido/expirado ou sem permissão →
-    `{ ok:false, error }`.
+    `{ ok, updated, profsUpdated }`. Login/sessão inválidos ou vencidos →
+    `{ ok:false, authError:true, error }` (o site pede novo login e grava o que estava
+    pendente em seguida); sem permissão → `{ ok:false, error }`.
 
 ## Segurança
 
@@ -81,6 +87,14 @@ estar em `ALLOWED_EMAILS`. Não há segredo compartilhado no navegador. O Client
 público por natureza (não é segredo). A leitura permanece aberta para o acompanhamento.
 
 Para **adicionar/remover editores**, edite `ALLOWED_EMAILS` no `Code.gs` e reimplante.
+A lista é conferida a cada gravação, então remover um e-mail vale na hora, mesmo para
+quem tem sessão aberta.
+
+A sessão de edição é assinada com um segredo que o script gera sozinho na primeira vez
+e guarda em **Configurações do projeto › Propriedades do script** (`SESSION_SECRET`).
+Para **derrubar todas as sessões** (ex.: um computador compartilhado ficou logado),
+apague essa propriedade: todos precisarão entrar com o Google de novo. Para mudar a
+duração, altere `SESSION_HOURS` no `Code.gs` e reimplante.
 
 ## Reimplantar após editar o `Code.gs`
 

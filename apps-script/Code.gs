@@ -2,15 +2,22 @@
  * Code.gs — Web App de persistência para o artefato de atribuição.
  *
  * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública)
- * doPost → autentica pelo ID token do Google (login) e:
- *          • { idToken }                    → { ok, email, canWrite }  (whoami)
- *          • { idToken, assignments: [...], professores: [...] }
+ * doPost → autentica pelo ID token do Google (login) ou por uma sessão emitida
+ *          por este script, e:
+ *          • { idToken } → { ok, email, canWrite, session, sessionExp }  (login)
+ *            O ID token do Google vale só 1 h; para editores o login devolve
+ *            uma sessão própria, assinada aqui, que vale SESSION_HOURS.
+ *          • { session } → { ok, email, canWrite }  (confere a sessão guardada)
+ *          • { session | idToken, assignments: [...], professores: [...] }
  *                                           → grava se o e-mail for editor
  *            assignments: [{ ordem, professor }] → aba Disciplinas
  *            professores: [{ docente, cargaCompleta }] → aba Professores,
  *            coluna "Carga completa" (criada com caixas de seleção se faltar)
  *
  * Só e-mails em ALLOWED_EMAILS podem gravar; os demais ficam em leitura.
+ * Falha de login/sessão volta com authError: true (o app pede novo login).
+ * Para derrubar todas as sessões: apague a propriedade SESSION_SECRET em
+ * Configurações do projeto › Propriedades do script.
  * Configure SPREADSHEET_ID, OAUTH_CLIENT_ID e ALLOWED_EMAILS abaixo.
  * Deploy: Implantar › Nova implantação › App da Web › Executar como: você ›
  *         Quem tem acesso: Qualquer pessoa. Copie a URL /exec para o app (⚙).
@@ -27,6 +34,8 @@ var SHEET_DISCIPLINAS = "Disciplinas";
 var SHEET_PROFESSORES = "Professores";
 // Coluna da aba Professores que marca quem declarou a carga horária completa.
 var COL_CARGA_COMPLETA = "Carga completa";
+// Quanto tempo o editor fica logado depois de entrar com o Google.
+var SESSION_HOURS = 12;
 
 function _ss() {
   return SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -111,6 +120,54 @@ function _verifyIdToken(idToken) {
   }
 }
 
+// ---- Sessão de edição -----------------------------------------------------
+// Token "dados.assinatura": dados = { email, exp } em base64; assinatura =
+// HMAC-SHA256 com um segredo gerado na 1ª vez e guardado nas propriedades do
+// script (nunca sai do servidor).
+function _sessionSecret() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty("SESSION_SECRET");
+  if (!secret) {
+    secret = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty("SESSION_SECRET", secret);
+  }
+  return secret;
+}
+
+function _sign(data) {
+  return Utilities.base64EncodeWebSafe(
+    Utilities.computeHmacSha256Signature(data, _sessionSecret(), Utilities.Charset.UTF_8)
+  );
+}
+
+function _issueSession(email) {
+  var exp = Date.now() + SESSION_HOURS * 3600 * 1000;
+  var data = Utilities.base64EncodeWebSafe(
+    JSON.stringify({ email: email, exp: exp }), Utilities.Charset.UTF_8
+  );
+  return { token: data + "." + _sign(data), exp: exp };
+}
+
+// Retorna { ok, email, error } — ok só se a assinatura confere e não expirou.
+function _verifySession(token) {
+  var parts = String(token || "").split(".");
+  if (parts.length !== 2 || _sign(parts[0]) !== parts[1]) {
+    return { ok: false, error: "Sessão inválida. Faça login de novo." };
+  }
+  var info;
+  try {
+    info = JSON.parse(
+      Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString("UTF-8")
+    );
+  } catch (err) {
+    return { ok: false, error: "Sessão inválida. Faça login de novo." };
+  }
+  if (!(Number(info.exp) > Date.now())) {
+    return { ok: false, error: "Sessão expirada. Faça login de novo." };
+  }
+  return { ok: true, email: String(info.email || "").toLowerCase() };
+}
+
 function _isEditor(email) {
   for (var i = 0; i < ALLOWED_EMAILS.length; i++) {
     if (String(ALLOWED_EMAILS[i]).toLowerCase() === email) return true;
@@ -121,13 +178,20 @@ function _isEditor(email) {
 function doPost(e) {
   try {
     var body = JSON.parse(e.postData.contents || "{}");
-    var auth = _verifyIdToken(body.idToken);
-    if (!auth.ok) return _json({ ok: false, error: auth.error });
+    var auth = body.session ? _verifySession(body.session) : _verifyIdToken(body.idToken);
+    if (!auth.ok) return _json({ ok: false, authError: true, error: auth.error });
     var canWrite = _isEditor(auth.email);
 
-    // whoami: sem nada a gravar, só devolve identidade/permissão.
+    // whoami: sem nada a gravar, só devolve identidade/permissão. Num login
+    // com o Google, o editor recebe a sessão longa.
     if (!body.assignments && !body.professores) {
-      return _json({ ok: true, email: auth.email, canWrite: canWrite });
+      var out = { ok: true, email: auth.email, canWrite: canWrite };
+      if (canWrite && !body.session) {
+        var s = _issueSession(auth.email);
+        out.session = s.token;
+        out.sessionExp = s.exp;
+      }
+      return _json(out);
     }
     if (!canWrite) {
       return _json({ ok: false, email: auth.email, canWrite: false, error: "Sem permissão de escrita." });
