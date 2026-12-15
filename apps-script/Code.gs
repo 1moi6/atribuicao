@@ -1,15 +1,15 @@
 /**
  * Code.gs — Web App de persistência para o artefato de atribuição.
  *
- * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública; as
- *          colunas de e-mail da aba Professores não saem daqui)
+ * doGet  → { disciplinas: [...], professores: [...] }  (leitura pública; se
+ *          a aba Professores tiver colunas de e-mail, elas não saem daqui)
  * doPost → autentica pelo ID token do Google (login) ou por uma sessão emitida
  *          por este script, e:
  *          • { idToken } → { ok, email, canWrite, professor, session, sessionExp }
- *            (login). professor = nome do docente cujo e-mail (coluna "Email"
- *            da aba Professores) é o do login, ou "". O ID token do Google vale
- *            só 1 h; para editores e professores o login devolve uma sessão
- *            própria, assinada aqui, que vale SESSION_HOURS.
+ *            (login). professor = nome do docente cujo e-mail é o do login,
+ *            segundo a planilha privada EMAILS_SPREADSHEET_ID, ou "". O ID
+ *            token do Google vale só 1 h; para editores e professores o login
+ *            devolve uma sessão própria, assinada aqui, que vale SESSION_HOURS.
  *          • { session } → { ok, email, canWrite, professor }  (confere a sessão guardada)
  *          • { session | idToken, assignments: [...], professores: [...] }
  *                                           → grava se o e-mail for editor
@@ -22,13 +22,20 @@
  * Falha de login/sessão volta com authError: true (o app pede novo login).
  * Para derrubar todas as sessões: apague a propriedade SESSION_SECRET em
  * Configurações do projeto › Propriedades do script.
- * Configure SPREADSHEET_ID, OAUTH_CLIENT_ID e ALLOWED_EMAILS abaixo.
+ * Configure SPREADSHEET_ID, EMAILS_SPREADSHEET_ID, OAUTH_CLIENT_ID e
+ * ALLOWED_EMAILS abaixo.
  * Deploy: Implantar › Nova implantação › App da Web › Executar como: você ›
  *         Quem tem acesso: Qualquer pessoa. Copie a URL /exec para o app (⚙).
  */
 
 // ==== Configuração ====
 var SPREADSHEET_ID = "1x-H5cIxhGhh-0fs2JGZ-AUifTzWKldbWiImEze8OjTM";
+// Relação docente–e-mail, numa planilha à parte e privada (só o dono a abre),
+// para os e-mails não ficarem na planilha da distribuição. Aba "Emails" com as
+// colunas Docente e Email; aceita mais de um e-mail por célula, separados por
+// vírgula. "" desliga o reconhecimento de professores.
+var EMAILS_SPREADSHEET_ID = "1posG6BgDXEPZ0t-VufDYs5b7SOcClnRtOLdVEGbYOhY";
+var SHEET_EMAILS = "Emails";
 // Client ID do OAuth (Web application) criado no Google Cloud — o mesmo usado no
 // site. Serve para conferir que o ID token foi emitido para este app.
 var OAUTH_CLIENT_ID = "23226739408-vs77ncdednf9vh3ijjemf9s6vfc1ub1c.apps.googleusercontent.com";
@@ -267,22 +274,42 @@ function _colNomeProf(header) {
   return col >= 0 ? col : header.length > 1 ? 1 : 0;
 }
 
-// Nome do docente cujo e-mail (coluna "Email" da aba Professores; aceita mais
-// de um por célula, separados por vírgula, ponto e vírgula ou espaço) é o do
-// login. "" se não houver coluna de e-mail ou ninguém casar.
+// Nome do docente cujo e-mail é o do login, segundo a planilha privada de
+// e-mails (aceita mais de um por célula, separados por vírgula, ponto e vírgula
+// ou espaço). O nome volta como está na aba Professores (comparado sem acento
+// nem maiúsculas), para o app achar o docente. "" se ninguém casar.
 function _professorDoEmail(email) {
   email = String(email || "").trim().toLowerCase();
-  if (!email) return "";
-  var values = _ss().getSheetByName(SHEET_PROFESSORES).getDataRange().getValues();
+  if (!email || !EMAILS_SPREADSHEET_ID) return "";
+  var values;
+  try {
+    var book = SpreadsheetApp.openById(EMAILS_SPREADSHEET_ID);
+    var sheet = book.getSheetByName(SHEET_EMAILS) || book.getSheets()[0];
+    values = sheet ? sheet.getDataRange().getValues() : [];
+  } catch (err) {
+    // Planilha de e-mails apagada ou sem acesso: o login segue, sem professores.
+    console.error("Planilha de e-mails: " + err);
+    return "";
+  }
+  if (values.length < 2) return "";
   var header = values[0].map(function (h) { return String(h).trim(); });
   var colEmail = _findCol(header, ["email"]);
   if (colEmail < 0) return "";
   var colNome = _colNomeProf(header);
-  for (var i = 1; i < values.length; i++) {
+  var nome = "";
+  for (var i = 1; i < values.length && !nome; i++) {
     var lista = String(values[i][colEmail]).toLowerCase().split(/[\s,;]+/);
-    if (lista.indexOf(email) >= 0) return String(values[i][colNome]).trim();
+    if (lista.indexOf(email) >= 0) nome = String(values[i][colNome]).trim();
   }
-  return "";
+  if (!nome) return "";
+
+  var prof = _ss().getSheetByName(SHEET_PROFESSORES).getDataRange().getValues();
+  var colProf = _colNomeProf(prof[0].map(function (h) { return String(h).trim(); }));
+  for (var j = 1; j < prof.length; j++) {
+    var p = String(prof[j][colProf]).trim();
+    if (_normKey(p) === _normKey(nome)) return p;
+  }
+  return nome; // fora da lista do semestre: o app avisa
 }
 
 // Grava a "carga completa" de cada docente (por nome) na aba Professores.

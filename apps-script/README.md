@@ -12,7 +12,7 @@ token no endpoint oficial do Google), então não dá para burlar pelo navegador
 Crie uma planilha no Google Drive com **duas abas**:
 
 - **`Disciplinas`** — cabeçalho: `Ordem, Curso, Disciplina, Horario, CH, Professor(a)`
-- **`Professores`** — cabeçalho: `Ordem, Docentes` (e, opcionais, `Carga completa` e `Email`)
+- **`Professores`** — cabeçalho: `Ordem, Docentes` (e, opcional, `Carga completa`)
 
 Semeie a partir dos CSVs do projeto (`data/disciplinas_2026_2.csv` e
 `data/professores_2026_2.csv`), via **Arquivo › Importar › Enviar**. A coluna
@@ -23,18 +23,25 @@ horária completa: no app ele fica indisponível para novas atribuições. Não 
 criá-la: o script a cria no fim da aba `Professores` na primeira vez que alguém marca
 um professor no app.
 
-A coluna `Email` (opcional) liga cada docente ao e-mail com que ele entra no site. Quem
-entra com um desses e-mails vê a aba **Meu painel**, só de leitura: a grade dele, as
-disciplinas atribuídas e as livres, cada uma dizendo se choca com o horário dele. Aceita
-mais de um e-mail por célula (separe com vírgula), sem diferenciar maiúsculas. Os
-e-mails **não saem na leitura pública** (`GET`); ainda assim, com a coluna preenchida,
-deixe a planilha com acesso **Restrito** no compartilhamento.
+### Planilha de e-mails dos docentes (opcional, privada)
+
+Os e-mails ficam **fora** da planilha da distribuição, numa planilha à parte que só o
+dono abre (`EMAILS_SPREADSHEET_ID` no `Code.gs`), com uma aba **`Emails`** e as colunas
+`Docente` e `Email`. Quem entra no site com um desses e-mails vê a aba **Meu painel**, só
+de leitura: a grade dele, as disciplinas atribuídas e as livres, cada uma dizendo se choca
+com o horário dele. Aceita mais de um e-mail por célula (separe com vírgula), sem
+diferenciar maiúsculas. O nome é comparado com a aba `Professores` sem acento nem
+maiúsculas, então a lista vale de um semestre para outro. Se essa planilha sumir ou
+ficar inacessível, o login continua funcionando, só que sem reconhecer professores.
 
 ## 2. Criar o Client ID do Google (OAuth) — para o login
 
 1. Acesse <https://console.cloud.google.com/> e crie/escolha um projeto.
-2. **APIs e serviços › Tela de consentimento OAuth**: configure (tipo "Externo"),
-   preencha o essencial e publique (ou adicione seu e-mail como usuário de teste).
+2. **APIs e serviços › Tela de consentimento OAuth** (hoje "Google Auth Platform"):
+   configure (tipo "Externo") e, em **Branding**, preencha nome, e-mail, página inicial
+   e o link da política de privacidade (`…/privacidade.html` do site). Depois, em
+   **Público-alvo**, clique em **Publicar app**: em "Testando", só os usuários de teste
+   entram. Com login básico (nome e e-mail) e sem logotipo, não há verificação.
 3. **APIs e serviços › Credenciais › Criar credenciais › ID do cliente OAuth**:
    - Tipo: **Aplicativo da Web**.
    - **Origens JavaScript autorizadas:** as URLs onde o site roda, por exemplo
@@ -76,7 +83,7 @@ app fica em somente leitura.
 - `POST /exec` (corpo `text/plain` com JSON), autenticado pelo `idToken` do Google
   ou por uma `session` emitida pelo script:
   - `{ idToken }` → `{ ok, email, canWrite, professor, session, sessionExp }` (login —
-    *whoami*). `professor` é o docente cujo `Email` é o do login (ou vazio). O ID token do
+    *whoami*). `professor` é o docente cujo e-mail, na planilha de e-mails, é o do login (ou vazio). O ID token do
     Google vale só 1 hora; por isso, para editores e professores, o login devolve uma
     **sessão** assinada pelo script, que vale `SESSION_HOURS` (12 h). O site a guarda no
     navegador, então recarregar a página não desloga. A sessão de um professor só o
