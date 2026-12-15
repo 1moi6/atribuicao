@@ -68,6 +68,9 @@
   const livres = () => state.disciplinas.filter((d) => !(d["Professor(a)"] || "").trim());
   const discPorOrdem = (ordem) => state.disciplinas.find((d) => d.Ordem === Number(ordem));
   const profPorNome = (nome) => state.professores.find((p) => p.Docentes === nome);
+  // Linha de detalhes de uma disciplina nas listas da Atribuição: curso · horário · CH.
+  const metaDisc = (d) =>
+    [d.Curso, d.Horario || "sem horário", d.CH !== "" ? d.CH + "h" : ""].filter(Boolean).map(esc).join(" · ");
   // Professor que declarou a carga horária completa: fica indisponível para novas atribuições.
   const cargaCompleta = (nome) => !!(profPorNome(nome) || {}).CargaCompleta;
   const pendentes = () => state.dirty.size + state.dirtyProf.size;
@@ -382,7 +385,7 @@
         const item = el("div", "disc-item");
         item.innerHTML =
           `<div><b>${d.Ordem} · ${esc(d.Disciplina)}</b>` +
-          `<div class="meta">${esc(d.Horario || "sem horário")} · ${d.CH}h</div></div>`;
+          `<div class="meta">${metaDisc(d)}</div></div>`;
         const btn = el("button", "btn", "Remover");
         btn.onclick = () => desatribuir(d.Ordem);
         item.appendChild(btn);
@@ -418,7 +421,7 @@
       const item = el("div", "disc-item" + (ok ? " livre-ok" : ""));
       item.innerHTML =
         `<div><b>${d.Ordem} · ${esc(d.Disciplina)}</b>` +
-        `<div class="meta">${esc(d.Horario || "sem horário")} · ${d.CH}h</div></div>`;
+        `<div class="meta">${metaDisc(d)}</div></div>`;
       const rowbtn = el("div", "row");
       rowbtn.appendChild(el("span", "tag " + (ok ? "ok" : "conf"), ok ? "sem conflito" : "conflita"));
       const prev = el("button", "btn", "Prever");
